@@ -1,0 +1,32 @@
+# Unity
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Bb]uild/
+[Bb]uilds/
+UserSettings/
+MemoryCaptures/
+Recordings/
+
+# Visual Studio / IDE
+.vs/
+.vscode/
+.idea/
+*.csproj
+*.sln
+*.user
+*.pidb
+*.booproj
+*.svd
+
+# User-specific / local config
+.vsconfig
+
+# ChatGPTに渡すための一時zip
+*.zip
+*.7z
+*.rar
+
+# Codex / local outputs
+_outputs/
