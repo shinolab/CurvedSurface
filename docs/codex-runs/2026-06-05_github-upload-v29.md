@@ -71,5 +71,5 @@ Not directly measured in this upload task. Existing scene reports in `docs/codex
 ## Remaining uncertainty
 
 - Unity was not opened during this task, so scene loading and C# compilation should still be verified manually in Unity.
-- GitHub CLI `gh` is not installed on this PC; direct `git push` was used/planned instead of opening a pull request.
+- GitHub CLI `gh` is not installed on this PC; direct `git push` was used instead of opening a pull request.
 - Local ignored runtime outputs under `_outputs/` and Unity-generated folders are intentionally not recoverable from GitHub.
