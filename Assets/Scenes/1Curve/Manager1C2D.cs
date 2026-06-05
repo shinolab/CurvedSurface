@@ -10,7 +10,7 @@ public class Manager1C2D : MonoBehaviour
 
     // ‰Šú’lİ’è
     public float FingerRadius { get; private set; } = 0.0075f;
-    public Vector3 PlaneYZ { get; private set; } = new Vector3(0f, 0.315f, -0.095f); // y=0.115f, z=0.052f
+    public Vector3 PlaneYZ { get; private set; } = new Vector3(0f, 0.21f, 0f); // y=0.115f, z=0.052f
 
     public float CurveRadius { get; private set; }
     public float CurveHeightDepth { get; private set; }

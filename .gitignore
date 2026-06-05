@@ -29,4 +29,5 @@ Recordings/
 *.rar
 
 # Codex / local outputs
+.codex/
 _outputs/
