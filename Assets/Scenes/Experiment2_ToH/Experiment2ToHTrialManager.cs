@@ -13,6 +13,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     private const float MaxPartialReversalProgress = 0.8f;
     private const int ResumeSnapshotSchemaVersion = 2;
     private const string ThreeThetaDistanceProfile = "D0_64_MethodSpecificStarts_4_28_8_48";
+    private const string PositionOnly4ThetaDistanceProfile = "D0_48_PositionOnlyStarts_0_24";
     private const string LegacyDistanceProfile = "Legacy4Theta_D0_56";
 
     [Header("Session")]
@@ -41,6 +42,28 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     [Header("Resume")]
     [SerializeField] private bool enableResumeFromSnapshot = false;
     [SerializeField] private string resumeSnapshotPath = "";
+
+    [Header("Position Guide Flow")]
+    [SerializeField] private bool enablePositionGuideFlow = false;
+    [SerializeField] private Experiment1DisplayMmCalibrationHelper guideDisplayCalibration = new Experiment1DisplayMmCalibrationHelper();
+    [SerializeField] private float countdownSec = 2.0f;
+    [SerializeField] private float guideHalfRangeMm = 35.0f;
+    [SerializeField] private float guideSpeedMmPerSec = 40.0f;
+    [SerializeField] private float guideRoundTrips = 1.5f;
+    [SerializeField] private float hapticFocusSec = 5.0f;
+    [SerializeField] private float endpointPauseSec = 0.1f;
+    [SerializeField] private float guideCircleRadiusMm = 4.0f;
+    [SerializeField] private float touchFrameWidthM = 0.3465f;
+    [SerializeField] private float guideGapM = -0.006f;
+    [SerializeField] private float guideFingerRadiusM = 0.0078f;
+    [SerializeField, Range(0.1f, 0.9f)] private float guideCenterYNormalized = 0.52f;
+    [SerializeField] private bool showCountdownRing = true;
+    [SerializeField] private bool showVirtualFingerDuringGuide = true;
+    [SerializeField] private Color guideBackgroundColor = Color.white;
+    [SerializeField] private Color guideColor = new Color(1.0f, 0.05f, 0.05f, 1.0f);
+    [SerializeField] private Color virtualFingerColor = new Color(0.9137255f, 0.7960784f, 0.5294118f, 1.0f);
+    [SerializeField] private Color guideBarColor = new Color(0.10f, 0.10f, 0.10f, 0.55f);
+    [SerializeField] private Color guideTextColor = Color.black;
 
     private Experiment2ToHTrialState _state = Experiment2ToHTrialState.ParticipantRegistration;
     private Experiment2ToHCondition _condition;
@@ -73,6 +96,21 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     private string _resumedFromCsvPath = string.Empty;
     private string _resumedFromSnapshotPath = string.Empty;
     private string _lastResumeSnapshotPath = string.Empty;
+    private PositionGuideMotionState _guideMotionState = PositionGuideMotionState.Idle;
+    private float _countdownStartRealtime;
+    private float _movementGuideStartRealtime;
+    private float _hapticFocusStartRealtime;
+    private float _hapticFocusUntilRealtime;
+    private float _responseStartRealtime;
+    private float _guideLastUpdateRealtime;
+    private float _guideTargetOffsetMm;
+    private float _endpointPauseTimer;
+    private int _completedGuideHalfTrips;
+    private string _movementGuideStartedAt = string.Empty;
+    private string _movementGuideEndedAt = string.Empty;
+    private string _hapticFocusStartedAt = string.Empty;
+    private string _hapticFocusEndedAt = string.Empty;
+    private string _responseStartedAt = string.Empty;
 
     public Experiment2ToHTrialState State => _state;
     public Experiment2ToHCondition CurrentCondition => _condition;
@@ -80,6 +118,22 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     public string SessionId => sessionId;
     public int RandomSeed => randomSeed;
     public int StartTrialIndex => startTrialIndex;
+
+    private enum PositionGuideMotionState
+    {
+        Idle,
+        MovingRight,
+        PauseAtRight,
+        MovingLeft,
+        PauseAtLeft,
+        Complete,
+    }
+
+    private struct FingerGuideSample
+    {
+        public float CalibratedFingerXM;
+        public float FingerScreenX;
+    }
 
     private sealed class PracticeTrial
     {
@@ -259,18 +313,37 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         public string ResumedFromSnapshotPath;
         public string SnapshotReason;
         public string SavedAt;
+        public bool GuideEnabled;
+        public float CountdownSec;
+        public float GuideHalfRangeMm;
+        public float GuideSpeedMmPerSec;
+        public float GuideRoundTrips;
+        public float EndpointPauseSec;
+        public float HapticFocusSec;
+        public string MovementGuideStartedAt;
+        public string MovementGuideEndedAt;
+        public string HapticFocusStartedAt;
+        public string HapticFocusEndedAt;
+        public string ResponseStartedAt;
+    }
+
+    private void OnValidate()
+    {
+        ValidatePositionGuideSettings();
     }
 
     private void Awake()
     {
         EnsureReferences();
         ConfigureProfileDependencies();
+        ValidatePositionGuideSettings();
     }
 
     private void Start()
     {
         EnsureReferences();
         ConfigureProfileDependencies();
+        ValidatePositionGuideSettings();
         CreatePracticeTrials();
         _nextGlobalTrialIndex = Mathf.Max(1, startTrialIndex);
 
@@ -307,10 +380,20 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             return;
         }
 
-        if (IsUndoKeyDown() && IsUndoEligibleState(_state))
+        if (IsUndoKeyDown())
         {
-            TryUndoLastConfirmedTrial();
-            return;
+            if (IsUndoEligibleState(_state))
+            {
+                TryUndoLastConfirmedTrial();
+                return;
+            }
+
+            if (IsUnconfirmedPositionGuideTrialState(_state))
+            {
+                _latestStatus = "Undo disabled during unconfirmed guide trial";
+                RefreshUi();
+                return;
+            }
         }
 
         switch (_state)
@@ -361,6 +444,19 @@ public class Experiment2ToHTrialManager : MonoBehaviour
                     StartCurrentMainTrial();
                 }
                 break;
+            case Experiment2ToHTrialState.Countdown:
+                UpdateCountdownState();
+                break;
+            case Experiment2ToHTrialState.MovementGuide:
+                UpdateMovementGuideState();
+                break;
+            case Experiment2ToHTrialState.HapticFocus:
+                UpdateHapticFocusState();
+                break;
+            case Experiment2ToHTrialState.Response:
+                HandleResponseSelectionInput();
+                HandleResponseConfirmationInput();
+                break;
             case Experiment2ToHTrialState.StimulusActive:
                 HandleResponseSelectionInput();
                 HandleResponseConfirmationInput();
@@ -377,6 +473,33 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         RefreshUi();
     }
 
+    private void OnGUI()
+    {
+        if (!UsesPositionGuideFlow())
+        {
+            return;
+        }
+
+        switch (_state)
+        {
+            case Experiment2ToHTrialState.Countdown:
+                DrawCountdownOverlay();
+                break;
+            case Experiment2ToHTrialState.MovementGuide:
+                DrawMovementGuideOverlay();
+                break;
+            case Experiment2ToHTrialState.HapticFocus:
+                DrawHapticFocusGuideOverlay();
+                break;
+            case Experiment2ToHTrialState.Response:
+                if (!IsPositionOnlyPracticeOneSpecialFlow())
+                {
+                    DrawResponseGuideOverlay();
+                }
+                break;
+        }
+    }
+
     private void SetState(Experiment2ToHTrialState nextState)
     {
         _state = nextState;
@@ -389,9 +512,17 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     {
         if (sceneLayout != null && uiController != null)
         {
-            var practiceParticipantMode = uiController.ViewMode == Experiment2ToHViewMode.Participant && IsPracticeState(_state);
+            var participantView = uiController.ViewMode == Experiment2ToHViewMode.Participant;
+            var practiceParticipantMode = participantView
+                && !UsesPositionGuideFlow()
+                && IsPracticeState(_state)
+                && _activePracticeTrial != null;
+            var practiceSingleVisualMode = participantView
+                && _state == Experiment2ToHTrialState.PracticeInstruction
+                && IsPositionOnlyPracticeOneSpecialFlow();
             sceneLayout.SetRegistrationLayoutActive(_state == Experiment2ToHTrialState.ParticipantRegistration);
             sceneLayout.SetPracticeParticipantLayoutActive(practiceParticipantMode);
+            sceneLayout.SetPracticeParticipantSingleVisualActive(practiceSingleVisualMode);
             sceneLayout.SetViewMode(uiController.ViewMode);
         }
     }
@@ -415,19 +546,20 @@ public class Experiment2ToHTrialManager : MonoBehaviour
 
         if (IsPracticeState(_state) && _activePracticeTrial != null)
         {
+            var useLegacyPracticeTwoView = !UsesPositionGuideFlow();
             uiController.SetPracticePresentation(
                 _activePracticeTrial.Index,
                 _practiceTrials.Count,
                 _activePracticeTrial.InstructionText,
                 _activePracticeTrial.ExpectedResponse,
-                true);
+                useLegacyPracticeTwoView);
         }
         else
         {
             uiController.SetPracticePresentation(0, Mathf.Max(1, _practiceTrials.Count), string.Empty, string.Empty, false);
         }
 
-        if (staircaseProfile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific)
+        if (UsesMethodSpecificRuntimeProfile(staircaseProfile))
         {
             var completedProgressUnits = CompletedProgressUnits();
             var totalProgressUnits = TotalProgressUnits();
@@ -547,6 +679,12 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     {
         _practiceTrials.Clear();
 
+        if (staircaseProfile == Experiment2ToHStaircaseProfile.PositionOnly4Theta)
+        {
+            CreatePositionOnly4ThetaPracticeTrials();
+            return;
+        }
+
         if (staircaseProfile != Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific)
         {
             CreateLegacyPracticeTrials();
@@ -578,6 +716,32 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             + "They may also be presented far apart like this.\n"
             + "Please move your finger far enough to the left and right to explore both sides.\n\n"
             + "Press [S] to start."));
+    }
+
+    private void CreatePositionOnly4ThetaPracticeTrials()
+    {
+        const float practiceThetaRad = 85.0f * Mathf.Deg2Rad;
+
+        _practiceTrials.Add(new PracticeTrial(
+            1,
+            new Experiment2ToHCondition(-201, Experiment2ToHMethod.Position, 10.0f, practiceThetaRad, 24.0f),
+            "Two",
+            "In this experiment, you will report the number of convex surfaces you feel.\n\n"
+            + "Please confirm that you can feel tactile feedback linked with the visual display.\n\n"
+            + "Press [S] to answer."));
+        _practiceTrials.Add(new PracticeTrial(
+            2,
+            new Experiment2ToHCondition(-202, Experiment2ToHMethod.Position, 10.0f, practiceThetaRad, 0.0f),
+            "One",
+            "In the actual trials, the visual display you just saw will not be shown.\n\n"
+            + "Instead, you will use the finger-speed guide.\n\n"
+            + "Press [S] to continue."));
+        _practiceTrials.Add(new PracticeTrial(
+            3,
+            new Experiment2ToHCondition(-203, Experiment2ToHMethod.Position, 10.0f, practiceThetaRad, 9.0f),
+            "ambiguous / depends on perception",
+            "Let's practice one more time.\n\n"
+            + "Press [S] to continue."));
     }
 
     private void CreateLegacyPracticeTrials()
@@ -618,6 +782,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         _resumedFromCsvPath = string.Empty;
         _resumedFromSnapshotPath = string.Empty;
         _lastResumeSnapshotPath = string.Empty;
+        ResetPositionGuideRuntime(true);
         _staircaseComplete = false;
         _currentStage = 0;
         _stageCandidateCount = 0;
@@ -702,8 +867,12 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         _condition = _activePracticeTrial.Condition;
         manager?.ApplyCondition(_condition);
         ClearSelectedResponse();
-        autdController?.SetStimulusActive(false);
-        _latestStatus = $"Practice {_activePracticeTrial.Index}/{_practiceTrials.Count} ready";
+        ResetPositionGuideRuntime(true);
+        var tactileActive = IsPositionOnlyPracticeOneSpecialFlow();
+        autdController?.SetStimulusActive(tactileActive);
+        _latestStatus = tactileActive
+            ? $"Practice {_activePracticeTrial.Index}/{_practiceTrials.Count} explanation tactile ON"
+            : $"Practice {_activePracticeTrial.Index}/{_practiceTrials.Count} ready";
         SetState(Experiment2ToHTrialState.PracticeInstruction);
     }
 
@@ -718,6 +887,22 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         _condition = _activePracticeTrial.Condition;
         manager?.ApplyCondition(_condition);
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
+        if (IsPositionOnlyPracticeOneSpecialFlow())
+        {
+            _latestStatus = $"Practice {_activePracticeTrial.Index}/{_practiceTrials.Count} response";
+            BeginResponseState();
+            return;
+        }
+
+        if (UsesPositionGuideFlow())
+        {
+            autdController?.SetStimulusActive(false);
+            _latestStatus = $"Practice {_activePracticeTrial.Index}/{_practiceTrials.Count} countdown";
+            BeginCountdownState();
+            return;
+        }
+
         autdController?.SetStimulusActive(true);
         _latestStatus = $"Practice {_activePracticeTrial.Index}/{_practiceTrials.Count} stimulus ON";
         SetState(Experiment2ToHTrialState.PracticeStimulus);
@@ -728,6 +913,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         _activePracticeTrial = null;
         _practiceCursor = _practiceTrials.Count;
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
         autdController?.SetStimulusActive(false);
         _latestStatus = "Practice finished";
         SetState(Experiment2ToHTrialState.PracticeFinished);
@@ -737,6 +923,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     {
         _activePracticeTrial = null;
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
         autdController?.SetStimulusActive(false);
         _latestStatus = "Headphone instruction";
         SetState(Experiment2ToHTrialState.HeadphoneInstruction);
@@ -746,6 +933,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     {
         _activePracticeTrial = null;
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
         autdController?.SetStimulusActive(false);
         _latestStatus = "Main experiment instruction";
         SetState(Experiment2ToHTrialState.MainExperimentInstruction);
@@ -755,6 +943,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     {
         _activePracticeTrial = null;
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
         autdController?.SetStimulusActive(false);
         InitializeStaircaseCore();
 
@@ -794,9 +983,405 @@ public class Experiment2ToHTrialManager : MonoBehaviour
 
         ApplySelectedTrackToManager();
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
+        if (UsesPositionGuideFlow())
+        {
+            autdController?.SetStimulusActive(false);
+            _latestStatus = "Main countdown";
+            BeginCountdownState();
+            return;
+        }
+
         autdController?.SetStimulusActive(true);
         _latestStatus = "Main stimulus ON";
         SetState(Experiment2ToHTrialState.StimulusActive);
+    }
+
+    private void BeginCountdownState()
+    {
+        autdController?.SetStimulusActive(false);
+        ResetMovementGuideMotion();
+        _countdownStartRealtime = Time.realtimeSinceStartup;
+        _latestStatus = "Countdown";
+        SetState(Experiment2ToHTrialState.Countdown);
+
+        if (countdownSec <= 0.0001f)
+        {
+            BeginMovementGuideState();
+        }
+    }
+
+    private void UpdateCountdownState()
+    {
+        if (Time.realtimeSinceStartup - _countdownStartRealtime >= countdownSec)
+        {
+            BeginMovementGuideState();
+        }
+    }
+
+    private void BeginMovementGuideState()
+    {
+        autdController?.SetStimulusActive(false);
+        ResetMovementGuideMotion();
+        _guideMotionState = PositionGuideMotionState.MovingRight;
+        _movementGuideStartRealtime = Time.realtimeSinceStartup;
+        _guideLastUpdateRealtime = _movementGuideStartRealtime;
+        _movementGuideStartedAt = Experiment2ToHTime.TimestampForCsv();
+        _latestStatus = "Movement guide";
+        SetState(Experiment2ToHTrialState.MovementGuide);
+    }
+
+    private void UpdateMovementGuideState()
+    {
+        var now = Time.realtimeSinceStartup;
+        var deltaTime = _guideLastUpdateRealtime > 0.0f
+            ? Mathf.Max(0.0f, now - _guideLastUpdateRealtime)
+            : Time.deltaTime;
+        _guideLastUpdateRealtime = now;
+
+        UpdateGuideMotion(deltaTime);
+        if (_guideMotionState == PositionGuideMotionState.Complete)
+        {
+            if (string.IsNullOrEmpty(_movementGuideEndedAt))
+            {
+                _movementGuideEndedAt = Experiment2ToHTime.TimestampForCsv();
+            }
+
+            BeginHapticFocusState();
+        }
+    }
+
+    private void BeginHapticFocusState()
+    {
+        autdController?.SetStimulusActive(true);
+        var focusDurationSec = ResolveHapticFocusDurationSec();
+        _hapticFocusStartRealtime = Time.realtimeSinceStartup;
+        _hapticFocusUntilRealtime = _hapticFocusStartRealtime + focusDurationSec;
+        _hapticFocusStartedAt = Experiment2ToHTime.TimestampForCsv();
+        _latestStatus = "Haptic focus";
+        SetState(Experiment2ToHTrialState.HapticFocus);
+
+        if (focusDurationSec <= 0.0001f)
+        {
+            _hapticFocusEndedAt = Experiment2ToHTime.TimestampForCsv();
+            BeginResponseState();
+        }
+    }
+
+    private void UpdateHapticFocusState()
+    {
+        if (Time.realtimeSinceStartup >= _hapticFocusUntilRealtime)
+        {
+            if (string.IsNullOrEmpty(_hapticFocusEndedAt))
+            {
+                _hapticFocusEndedAt = Experiment2ToHTime.TimestampForCsv();
+            }
+
+            BeginResponseState();
+        }
+    }
+
+    private void BeginResponseState()
+    {
+        autdController?.SetStimulusActive(true);
+        ClearSelectedResponse();
+        _responseStartRealtime = Time.realtimeSinceStartup;
+        _responseStartedAt = Experiment2ToHTime.TimestampForCsv();
+        _latestStatus = _activePracticeTrial != null
+            ? $"Practice {_activePracticeTrial.Index}/{_practiceTrials.Count} response"
+            : "Response";
+        SetState(Experiment2ToHTrialState.Response);
+    }
+
+    private void ResetPositionGuideRuntime(bool clearTimestamps)
+    {
+        _countdownStartRealtime = 0.0f;
+        _movementGuideStartRealtime = 0.0f;
+        _hapticFocusStartRealtime = 0.0f;
+        _hapticFocusUntilRealtime = 0.0f;
+        _responseStartRealtime = 0.0f;
+        ResetMovementGuideMotion();
+
+        if (!clearTimestamps)
+        {
+            return;
+        }
+
+        _movementGuideStartedAt = string.Empty;
+        _movementGuideEndedAt = string.Empty;
+        _hapticFocusStartedAt = string.Empty;
+        _hapticFocusEndedAt = string.Empty;
+        _responseStartedAt = string.Empty;
+    }
+
+    private void ResetMovementGuideMotion()
+    {
+        _guideTargetOffsetMm = guideHalfRangeMm > 0.0001f ? -guideHalfRangeMm : 0.0f;
+        _endpointPauseTimer = 0.0f;
+        _completedGuideHalfTrips = 0;
+        _guideMotionState = PositionGuideMotionState.Idle;
+        _guideLastUpdateRealtime = 0.0f;
+    }
+
+    private void UpdateGuideMotion(float deltaTime)
+    {
+        if (guideSpeedMmPerSec <= 0.0001f || guideHalfRangeMm <= 0.0001f)
+        {
+            _guideTargetOffsetMm = 0.0f;
+            _guideMotionState = PositionGuideMotionState.Complete;
+            return;
+        }
+
+        switch (_guideMotionState)
+        {
+            case PositionGuideMotionState.MovingRight:
+                MoveGuideRight(deltaTime);
+                break;
+            case PositionGuideMotionState.PauseAtRight:
+                UpdateEndpointPause(deltaTime, ResolveStateAfterEndpointPause(PositionGuideMotionState.PauseAtRight));
+                break;
+            case PositionGuideMotionState.MovingLeft:
+                MoveGuideLeft(deltaTime);
+                break;
+            case PositionGuideMotionState.PauseAtLeft:
+                UpdateEndpointPause(deltaTime, ResolveStateAfterEndpointPause(PositionGuideMotionState.PauseAtLeft));
+                break;
+            case PositionGuideMotionState.Idle:
+                _guideMotionState = PositionGuideMotionState.MovingRight;
+                break;
+        }
+    }
+
+    private void MoveGuideRight(float deltaTime)
+    {
+        _guideTargetOffsetMm += guideSpeedMmPerSec * Mathf.Max(0.0f, deltaTime);
+        if (_guideTargetOffsetMm < guideHalfRangeMm)
+        {
+            return;
+        }
+
+        _guideTargetOffsetMm = guideHalfRangeMm;
+        _completedGuideHalfTrips++;
+        BeginEndpointPause(PositionGuideMotionState.PauseAtRight);
+    }
+
+    private void MoveGuideLeft(float deltaTime)
+    {
+        _guideTargetOffsetMm -= guideSpeedMmPerSec * Mathf.Max(0.0f, deltaTime);
+        if (_guideTargetOffsetMm > -guideHalfRangeMm)
+        {
+            return;
+        }
+
+        _guideTargetOffsetMm = -guideHalfRangeMm;
+        _completedGuideHalfTrips++;
+        BeginEndpointPause(PositionGuideMotionState.PauseAtLeft);
+    }
+
+    private void BeginEndpointPause(PositionGuideMotionState pauseState)
+    {
+        _endpointPauseTimer = Mathf.Max(0.0f, endpointPauseSec);
+        _guideMotionState = pauseState;
+        if (_endpointPauseTimer <= 0.0001f)
+        {
+            _guideMotionState = ResolveStateAfterEndpointPause(pauseState);
+        }
+    }
+
+    private PositionGuideMotionState ResolveStateAfterEndpointPause(PositionGuideMotionState pauseState)
+    {
+        if (HasCompletedTargetGuideMotion())
+        {
+            return PositionGuideMotionState.Complete;
+        }
+
+        return pauseState == PositionGuideMotionState.PauseAtRight
+            ? PositionGuideMotionState.MovingLeft
+            : PositionGuideMotionState.MovingRight;
+    }
+
+    private bool HasCompletedTargetGuideMotion()
+    {
+        return _completedGuideHalfTrips >= ResolveTargetGuideHalfTrips();
+    }
+
+    private int ResolveTargetGuideHalfTrips()
+    {
+        return Mathf.Max(1, Mathf.RoundToInt(Mathf.Max(0.5f, guideRoundTrips) * 2.0f));
+    }
+
+    private void UpdateEndpointPause(float deltaTime, PositionGuideMotionState nextState)
+    {
+        _endpointPauseTimer -= Mathf.Max(0.0f, deltaTime);
+        if (_endpointPauseTimer <= 0.0f)
+        {
+            _endpointPauseTimer = 0.0f;
+            _guideMotionState = nextState;
+        }
+    }
+
+    private float ResolveHapticFocusDurationSec()
+    {
+        return Mathf.Max(0.0f, hapticFocusSec);
+    }
+
+    private void DrawCountdownOverlay()
+    {
+        var elapsed = Mathf.Max(0.0f, Time.realtimeSinceStartup - _countdownStartRealtime);
+        var remaining = Mathf.Max(0.0f, countdownSec - elapsed);
+        var pxPerMm = GuidePxPerMm();
+        var guideOrigin = GuideOrigin();
+        var leftGuideX = guideOrigin.x - guideHalfRangeMm * pxPerMm;
+
+        DrawGuideBandBackground(guideOrigin, pxPerMm);
+        DrawGuideBar(guideOrigin, pxPerMm);
+        DrawVirtualFinger(guideOrigin, pxPerMm);
+        DrawGuideCircle(leftGuideX, guideOrigin.y, pxPerMm);
+
+        var center = new Vector2(Screen.width * 0.5f, Screen.height * 0.34f);
+        var ringRadius = Mathf.Max(58.0f, Screen.height * 0.07f);
+        var progress = countdownSec <= 0.0001f ? 1.0f : Mathf.Clamp01(elapsed / countdownSec);
+
+        if (showCountdownRing)
+        {
+            Experiment1TuningGuiDraw.Circle(center, ringRadius, new Color(0.15f, 0.15f, 0.15f, 0.22f), 7.0f, 128);
+            Experiment1TuningGuiDraw.Arc(center, ringRadius, -90.0f, -90.0f + 360.0f * progress, guideColor, 7.0f, 128);
+        }
+
+        var number = Mathf.Clamp(
+            Mathf.CeilToInt(Mathf.Max(0.001f, remaining)),
+            1,
+            Mathf.Max(1, Mathf.CeilToInt(countdownSec)));
+        DrawCenteredGuideText(number.ToString(System.Globalization.CultureInfo.InvariantCulture), center.y - 80.0f, 96, 160.0f);
+    }
+
+    private void DrawMovementGuideOverlay()
+    {
+        var pxPerMm = GuidePxPerMm();
+        var origin = GuideOrigin();
+        var guideX = origin.x + _guideTargetOffsetMm * pxPerMm;
+
+        DrawGuideBandBackground(origin, pxPerMm);
+        DrawGuideBar(origin, pxPerMm);
+        DrawVirtualFinger(origin, pxPerMm);
+        DrawGuideCircle(guideX, origin.y, pxPerMm);
+    }
+
+    private void DrawHapticFocusGuideOverlay()
+    {
+        var pxPerMm = GuidePxPerMm();
+        var origin = GuideOrigin();
+
+        DrawGuideBandBackground(origin, pxPerMm);
+        DrawGuideBar(origin, pxPerMm);
+        DrawVirtualFinger(origin, pxPerMm);
+    }
+
+    private void DrawResponseGuideOverlay()
+    {
+        var pxPerMm = GuidePxPerMm();
+        var origin = GuideOrigin();
+
+        DrawGuideBandBackground(origin, pxPerMm);
+        DrawGuideBar(origin, pxPerMm);
+        DrawVirtualFinger(origin, pxPerMm);
+    }
+
+    private void DrawGuideBandBackground(Vector2 origin, float pxPerMm)
+    {
+        var guideRadiusPx = Mathf.Max(3.0f, guideCircleRadiusMm * pxPerMm);
+        var fingerRadiusPx = Mathf.Max(4.0f, ResolveGuideFingerRadiusM() * 1000.0f * pxPerMm);
+        var height = Mathf.Max(118.0f, Mathf.Max(guideRadiusPx, fingerRadiusPx) * 2.0f + 72.0f);
+        var color = guideBackgroundColor;
+        color.a = Mathf.Clamp01(color.a * 0.92f);
+        Experiment1TuningGuiDraw.Rect(
+            new Rect(0.0f, origin.y - height * 0.5f, Screen.width, height),
+            color);
+    }
+
+    private void DrawGuideBar(Vector2 origin, float pxPerMm)
+    {
+        var halfRangePx = guideHalfRangeMm * pxPerMm;
+        var left = new Vector2(origin.x - halfRangePx, origin.y);
+        var right = new Vector2(origin.x + halfRangePx, origin.y);
+        var tickHeight = Mathf.Max(24.0f, guideCircleRadiusMm * pxPerMm * 4.0f);
+
+        Experiment1TuningGuiDraw.Line(left, right, guideBarColor, 4.0f);
+        DrawGuideTick(left.x, origin.y, tickHeight, guideBarColor, 3.0f);
+        DrawGuideTick(right.x, origin.y, tickHeight, guideBarColor, 3.0f);
+    }
+
+    private void DrawVirtualFinger(Vector2 origin, float pxPerMm)
+    {
+        if (!showVirtualFingerDuringGuide)
+        {
+            return;
+        }
+
+        var fingerSample = SampleFingerGuide(origin.x);
+        var fingerRadiusPx = Mathf.Max(4.0f, ResolveGuideFingerRadiusM() * 1000.0f * pxPerMm);
+        Experiment1TuningGuiDraw.FilledCircle(
+            new Vector2(fingerSample.FingerScreenX, origin.y),
+            fingerRadiusPx,
+            virtualFingerColor);
+    }
+
+    private void DrawGuideCircle(float x, float y, float pxPerMm)
+    {
+        var guideRadiusPx = Mathf.Max(3.0f, guideCircleRadiusMm * pxPerMm);
+        Experiment1TuningGuiDraw.FilledCircle(new Vector2(x, y), guideRadiusPx, guideColor);
+    }
+
+    private void DrawGuideTick(float x, float y, float heightPx, Color color, float thicknessPx)
+    {
+        Experiment1TuningGuiDraw.Line(
+            new Vector2(x, y - heightPx * 0.5f),
+            new Vector2(x, y + heightPx * 0.5f),
+            color,
+            thicknessPx);
+    }
+
+    private void DrawCenteredGuideText(string text, float y, int fontSize, float height)
+    {
+        var style = Experiment1TuningGuiDraw.MakeLabelStyle(fontSize, guideTextColor, FontStyle.Bold);
+        style.alignment = TextAnchor.MiddleCenter;
+        GUI.Label(new Rect(0.0f, y, Screen.width, height), text, style);
+    }
+
+    private FingerGuideSample SampleFingerGuide(float originX)
+    {
+        var screenWidth = Mathf.Max(1.0f, Screen.width);
+        var rawNormalizedX = Input.mousePosition.x / screenWidth;
+        var rawFingerXM = (rawNormalizedX - 0.5f) * touchFrameWidthM;
+        var calibratedFingerXM = rawFingerXM + ResolveGuideGapM();
+
+        return new FingerGuideSample
+        {
+            CalibratedFingerXM = calibratedFingerXM,
+            FingerScreenX = originX + (guideDisplayCalibration != null
+                ? guideDisplayCalibration.MToPx(calibratedFingerXM)
+                : calibratedFingerXM * 1000.0f)
+        };
+    }
+
+    private Vector2 GuideOrigin()
+    {
+        return new Vector2(Screen.width * 0.5f, Screen.height * guideCenterYNormalized);
+    }
+
+    private float GuidePxPerMm()
+    {
+        return guideDisplayCalibration != null ? guideDisplayCalibration.PxPerMm : 1.0f;
+    }
+
+    private float ResolveGuideGapM()
+    {
+        return manager != null ? manager.Gap : guideGapM;
+    }
+
+    private float ResolveGuideFingerRadiusM()
+    {
+        return manager != null ? manager.FingerRadius : guideFingerRadiusM;
     }
 
     private void FinishExperiment(string status)
@@ -809,23 +1394,30 @@ public class Experiment2ToHTrialManager : MonoBehaviour
 
     private bool ShouldEnterBreakAfterStage(int completedStage)
     {
-        if (staircaseProfile != Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific)
+        if (staircaseProfile == Experiment2ToHStaircaseProfile.PositionOnly4Theta)
         {
-            return false;
+            return completedStage == FirstBreakCompletedStage
+                && !_completedBreakStages.Contains(completedStage);
         }
 
-        if (completedStage != FirstBreakCompletedStage && completedStage != SecondBreakCompletedStage)
+        if (staircaseProfile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific)
         {
-            return false;
+            if (completedStage != FirstBreakCompletedStage && completedStage != SecondBreakCompletedStage)
+            {
+                return false;
+            }
+
+            return !_completedBreakStages.Contains(completedStage);
         }
 
-        return !_completedBreakStages.Contains(completedStage);
+        return false;
     }
 
     private void EnterBreakInstruction(int completedStage)
     {
         autdController?.SetStimulusActive(false);
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
         ClearEventSystemSelection();
 
         if (!_completedBreakStages.Contains(completedStage))
@@ -844,6 +1436,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     {
         autdController?.SetStimulusActive(false);
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
         _lastCompletedStageBeforeBreak = -1;
 
         if (_selectedTrack == null && !SelectNextTrackAndApply("Resumed after break"))
@@ -860,6 +1453,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     {
         autdController?.SetStimulusActive(false);
         ClearSelectedResponse();
+        ResetPositionGuideRuntime(true);
         ClearEventSystemSelection();
 
         if (_selectedTrack == null && !SelectNextTrackAndApply("Resume confirmed"))
@@ -884,6 +1478,18 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             case Experiment2ToHTrialState.PracticeFinished:
                 _trialPhase = "Practice";
                 break;
+            case Experiment2ToHTrialState.Countdown:
+                _trialPhase = "Countdown";
+                break;
+            case Experiment2ToHTrialState.MovementGuide:
+                _trialPhase = "MovementGuide";
+                break;
+            case Experiment2ToHTrialState.HapticFocus:
+                _trialPhase = "HapticFocus";
+                break;
+            case Experiment2ToHTrialState.Response:
+                _trialPhase = "Response";
+                break;
             case Experiment2ToHTrialState.HeadphoneInstruction:
                 _trialPhase = "HeadphoneInstruction";
                 break;
@@ -903,8 +1509,12 @@ public class Experiment2ToHTrialManager : MonoBehaviour
                 _trialPhase = "Aborted";
                 break;
             case Experiment2ToHTrialState.TrialReady:
-            case Experiment2ToHTrialState.StimulusActive:
+                _trialPhase = "TrialReady";
+                break;
             case Experiment2ToHTrialState.InterTrial:
+                _trialPhase = "InterTrial";
+                break;
+            case Experiment2ToHTrialState.StimulusActive:
             default:
                 _trialPhase = "Main";
                 break;
@@ -1010,6 +1620,14 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             || state == Experiment2ToHTrialState.Finished;
     }
 
+    private static bool IsUnconfirmedPositionGuideTrialState(Experiment2ToHTrialState state)
+    {
+        return state == Experiment2ToHTrialState.Countdown
+            || state == Experiment2ToHTrialState.MovementGuide
+            || state == Experiment2ToHTrialState.HapticFocus
+            || state == Experiment2ToHTrialState.Response;
+    }
+
     private void SelectResponse(Experiment2ToHResponse response)
     {
         _selectedResponse = response;
@@ -1047,7 +1665,8 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             return;
         }
 
-        if (_state == Experiment2ToHTrialState.PracticeStimulus)
+        if (_state == Experiment2ToHTrialState.PracticeStimulus ||
+            (_state == Experiment2ToHTrialState.Response && _activePracticeTrial != null))
         {
             ConfirmPracticeResponse(confirmedByKey);
             return;
@@ -1059,13 +1678,25 @@ public class Experiment2ToHTrialManager : MonoBehaviour
     private static bool IsResponseActiveState(Experiment2ToHTrialState state)
     {
         return state == Experiment2ToHTrialState.PracticeStimulus
-            || state == Experiment2ToHTrialState.StimulusActive;
+            || state == Experiment2ToHTrialState.StimulusActive
+            || state == Experiment2ToHTrialState.Response;
     }
 
     private static bool IsPracticeState(Experiment2ToHTrialState state)
     {
         return state == Experiment2ToHTrialState.PracticeInstruction
-            || state == Experiment2ToHTrialState.PracticeStimulus;
+            || state == Experiment2ToHTrialState.PracticeStimulus
+            || state == Experiment2ToHTrialState.Countdown
+            || state == Experiment2ToHTrialState.MovementGuide
+            || state == Experiment2ToHTrialState.HapticFocus
+            || state == Experiment2ToHTrialState.Response;
+    }
+
+    private bool IsPositionOnlyPracticeOneSpecialFlow()
+    {
+        return UsesPositionGuideFlow()
+            && _activePracticeTrial != null
+            && _activePracticeTrial.Index == 1;
     }
 
     private string GetConfirmKeyDown()
@@ -1559,7 +2190,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
 
     private void WriteResumeSnapshot(string reason, Experiment2ToHTrialState snapshotState)
     {
-        if (staircaseProfile != Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
+        if (!UsesMethodSpecificRuntimeProfile(staircaseProfile)
             || logger == null
             || string.IsNullOrEmpty(logger.LastLogPath)
             || !_mainExperimentStarted)
@@ -1593,6 +2224,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
 
     private ResumeSnapshotData CaptureResumeSnapshot(string reason, Experiment2ToHTrialState snapshotState)
     {
+        var safeSnapshotState = ResumeSafeSnapshotState(snapshotState);
         var completedProgressUnits = CompletedProgressUnits();
         var totalProgressUnits = TotalProgressUnits();
         var snapshot = new ResumeSnapshotData
@@ -1604,8 +2236,8 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             RandomSeed = randomSeed,
             StartTrialIndex = startTrialIndex,
             StaircaseProfile = staircaseProfile,
-            CurrentTrialState = snapshotState,
-            TrialPhase = TrialPhaseForState(snapshotState),
+            CurrentTrialState = safeSnapshotState,
+            TrialPhase = TrialPhaseForState(safeSnapshotState),
             CurrentStage = _currentStage,
             GlobalTrialIndex = _nextGlobalTrialIndex,
             SelectedTrackId = _selectedTrack != null ? _selectedTrack.TrackId : 0,
@@ -1624,6 +2256,18 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             ResumedFromSnapshotPath = _resumedFromSnapshotPath,
             SnapshotReason = reason,
             SavedAt = Experiment2ToHTime.TimestampForCsv(),
+            GuideEnabled = UsesPositionGuideFlow(),
+            CountdownSec = countdownSec,
+            GuideHalfRangeMm = guideHalfRangeMm,
+            GuideSpeedMmPerSec = guideSpeedMmPerSec,
+            GuideRoundTrips = guideRoundTrips,
+            EndpointPauseSec = endpointPauseSec,
+            HapticFocusSec = ResolveHapticFocusDurationSec(),
+            MovementGuideStartedAt = _movementGuideStartedAt,
+            MovementGuideEndedAt = _movementGuideEndedAt,
+            HapticFocusStartedAt = _hapticFocusStartedAt,
+            HapticFocusEndedAt = _hapticFocusEndedAt,
+            ResponseStartedAt = _responseStartedAt,
         };
 
         snapshot.CompletedBreakStages.AddRange(_completedBreakStages);
@@ -1633,6 +2277,18 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         }
 
         return snapshot;
+    }
+
+    private Experiment2ToHTrialState ResumeSafeSnapshotState(Experiment2ToHTrialState requestedState)
+    {
+        if (UsesPositionGuideFlow() &&
+            (IsUnconfirmedPositionGuideTrialState(_state) ||
+             IsUnconfirmedPositionGuideTrialState(requestedState)))
+        {
+            return Experiment2ToHTrialState.TrialReady;
+        }
+
+        return requestedState;
     }
 
     private bool TryRestoreResumeSnapshot(string snapshotPathValue, out string error)
@@ -1772,14 +2428,21 @@ public class Experiment2ToHTrialManager : MonoBehaviour
 
     private static string DistanceProfileForProfile(Experiment2ToHStaircaseProfile profile)
     {
-        return profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
-            ? ThreeThetaDistanceProfile
-            : LegacyDistanceProfile;
+        switch (profile)
+        {
+            case Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific:
+                return ThreeThetaDistanceProfile;
+            case Experiment2ToHStaircaseProfile.PositionOnly4Theta:
+                return PositionOnly4ThetaDistanceProfile;
+            case Experiment2ToHStaircaseProfile.Legacy4Theta:
+            default:
+                return LegacyDistanceProfile;
+        }
     }
 
     private bool IsResumeDistanceProfileCompatible(ResumeSnapshotData snapshot)
     {
-        if (staircaseProfile != Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific)
+        if (!UsesMethodSpecificRuntimeProfile(staircaseProfile))
         {
             return true;
         }
@@ -1791,7 +2454,10 @@ public class Experiment2ToHTrialManager : MonoBehaviour
 
         if (!string.IsNullOrEmpty(snapshot.DistanceProfile))
         {
-            return string.Equals(snapshot.DistanceProfile, ThreeThetaDistanceProfile, System.StringComparison.Ordinal);
+            return string.Equals(
+                snapshot.DistanceProfile,
+                DistanceProfileForProfile(staircaseProfile),
+                System.StringComparison.Ordinal);
         }
 
         return SnapshotTracksMatchCurrentDistanceProfile(snapshot.Tracks);
@@ -2058,6 +2724,14 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             case Experiment2ToHTrialState.PracticeStimulus:
             case Experiment2ToHTrialState.PracticeFinished:
                 return "Practice";
+            case Experiment2ToHTrialState.Countdown:
+                return "Countdown";
+            case Experiment2ToHTrialState.MovementGuide:
+                return "MovementGuide";
+            case Experiment2ToHTrialState.HapticFocus:
+                return "HapticFocus";
+            case Experiment2ToHTrialState.Response:
+                return "Response";
             case Experiment2ToHTrialState.HeadphoneInstruction:
                 return "HeadphoneInstruction";
             case Experiment2ToHTrialState.MainExperimentInstruction:
@@ -2071,8 +2745,10 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             case Experiment2ToHTrialState.Aborted:
                 return "Aborted";
             case Experiment2ToHTrialState.TrialReady:
-            case Experiment2ToHTrialState.StimulusActive:
+                return "TrialReady";
             case Experiment2ToHTrialState.InterTrial:
+                return "InterTrial";
+            case Experiment2ToHTrialState.StimulusActive:
             default:
                 return "Main";
         }
@@ -2116,6 +2792,26 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             _state,
             Experiment2ToHTrialState.Aborted,
             _selectedTrack);
+    }
+
+    private float LoggerFingerRadiusMm()
+    {
+        return manager != null ? manager.FingerRadius * 1000.0f : float.NaN;
+    }
+
+    private float LoggerGapMm()
+    {
+        return manager != null ? manager.Gap * 1000.0f : float.NaN;
+    }
+
+    private float LoggerPlaneY()
+    {
+        return manager != null ? manager.PlaneYZ.y : float.NaN;
+    }
+
+    private float LoggerPlaneZ()
+    {
+        return manager != null ? manager.PlaneYZ.z : float.NaN;
     }
 
     private void LogMarkerRow(
@@ -2167,6 +2863,18 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             ConfirmedByKey = string.Empty,
             ResponseSelectedAt = string.Empty,
             ResponseConfirmedAt = string.Empty,
+            GuideEnabled = UsesPositionGuideFlow(),
+            CountdownSec = countdownSec,
+            GuideHalfRangeMm = guideHalfRangeMm,
+            GuideSpeedMmPerSec = guideSpeedMmPerSec,
+            GuideRoundTrips = guideRoundTrips,
+            EndpointPauseSec = endpointPauseSec,
+            HapticFocusSec = ResolveHapticFocusDurationSec(),
+            MovementGuideStartedAt = _movementGuideStartedAt,
+            MovementGuideEndedAt = _movementGuideEndedAt,
+            HapticFocusStartedAt = _hapticFocusStartedAt,
+            HapticFocusEndedAt = _hapticFocusEndedAt,
+            ResponseStartedAt = _responseStartedAt,
             SelectedTrackId = hasTrack ? track.TrackId : 0,
             ConditionId = hasTrack ? track.ConditionId : 0,
             Method = hasTrack ? track.Method.ToString() : string.Empty,
@@ -2179,6 +2887,10 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             DerivedRadiusMm = hasTrack ? track.DerivedRadiusMm : float.NaN,
             DerivedHeightMm = hasTrack ? track.DerivedHeightMm : float.NaN,
             DerivedCurvature = hasTrack ? track.DerivedCurvaturePerMm : float.NaN,
+            FingerRadiusMm = LoggerFingerRadiusMm(),
+            GapMm = LoggerGapMm(),
+            PlaneY = LoggerPlaneY(),
+            PlaneZ = LoggerPlaneZ(),
             DistanceBeforeResponseMm = hasTrack ? track.CurrentDistanceMm : float.NaN,
             CurrentStepMm = hasTrack ? track.CurrentStepMm : float.NaN,
             DMinMm = hasTrack ? track.DMinMm : float.NaN,
@@ -2248,7 +2960,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             SessionId = sessionId,
             RandomSeed = randomSeed,
             PracticeMode = false,
-            TrialPhase = "Main",
+            TrialPhase = TrialPhaseForState(trialStateBeforeConfirm),
             PracticeIndex = 0,
             PracticeExpectedResponse = string.Empty,
             RowType = "Trial",
@@ -2273,6 +2985,18 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             ConfirmedByKey = confirmedByKey,
             ResponseSelectedAt = responseSelectedAt,
             ResponseConfirmedAt = responseConfirmedAt,
+            GuideEnabled = UsesPositionGuideFlow(),
+            CountdownSec = countdownSec,
+            GuideHalfRangeMm = guideHalfRangeMm,
+            GuideSpeedMmPerSec = guideSpeedMmPerSec,
+            GuideRoundTrips = guideRoundTrips,
+            EndpointPauseSec = endpointPauseSec,
+            HapticFocusSec = ResolveHapticFocusDurationSec(),
+            MovementGuideStartedAt = _movementGuideStartedAt,
+            MovementGuideEndedAt = _movementGuideEndedAt,
+            HapticFocusStartedAt = _hapticFocusStartedAt,
+            HapticFocusEndedAt = _hapticFocusEndedAt,
+            ResponseStartedAt = _responseStartedAt,
             SelectedTrackId = track.TrackId,
             ConditionId = track.ConditionId,
             Method = track.Method.ToString(),
@@ -2285,6 +3009,10 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             DerivedRadiusMm = track.DerivedRadiusMm,
             DerivedHeightMm = track.DerivedHeightMm,
             DerivedCurvature = track.DerivedCurvaturePerMm,
+            FingerRadiusMm = LoggerFingerRadiusMm(),
+            GapMm = LoggerGapMm(),
+            PlaneY = LoggerPlaneY(),
+            PlaneZ = LoggerPlaneZ(),
             DistanceBeforeResponseMm = distanceBeforeResponseMm,
             CurrentStepMm = stepBeforeResponseMm,
             DMinMm = track.DMinMm,
@@ -2369,6 +3097,18 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             ConfirmedByKey = "Backspace/U",
             ResponseSelectedAt = snapshot.ResponseSelectedAt,
             ResponseConfirmedAt = string.Empty,
+            GuideEnabled = UsesPositionGuideFlow(),
+            CountdownSec = countdownSec,
+            GuideHalfRangeMm = guideHalfRangeMm,
+            GuideSpeedMmPerSec = guideSpeedMmPerSec,
+            GuideRoundTrips = guideRoundTrips,
+            EndpointPauseSec = endpointPauseSec,
+            HapticFocusSec = ResolveHapticFocusDurationSec(),
+            MovementGuideStartedAt = _movementGuideStartedAt,
+            MovementGuideEndedAt = _movementGuideEndedAt,
+            HapticFocusStartedAt = _hapticFocusStartedAt,
+            HapticFocusEndedAt = _hapticFocusEndedAt,
+            ResponseStartedAt = _responseStartedAt,
             SelectedTrackId = track.TrackId,
             ConditionId = track.ConditionId,
             Method = track.Method.ToString(),
@@ -2381,6 +3121,10 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             DerivedRadiusMm = track.DerivedRadiusMm,
             DerivedHeightMm = track.DerivedHeightMm,
             DerivedCurvature = track.DerivedCurvaturePerMm,
+            FingerRadiusMm = LoggerFingerRadiusMm(),
+            GapMm = LoggerGapMm(),
+            PlaneY = LoggerPlaneY(),
+            PlaneZ = LoggerPlaneZ(),
             DistanceBeforeResponseMm = track.CurrentDistanceMm,
             CurrentStepMm = track.CurrentStepMm,
             DMinMm = track.DMinMm,
@@ -2440,7 +3184,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             SessionId = sessionId,
             RandomSeed = randomSeed,
             PracticeMode = true,
-            TrialPhase = "Practice",
+            TrialPhase = TrialPhaseForState(trialStateBeforeConfirm),
             PracticeIndex = trial.Index,
             PracticeExpectedResponse = trial.ExpectedResponse,
             RowType = "Trial",
@@ -2465,6 +3209,18 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             ConfirmedByKey = confirmedByKey,
             ResponseSelectedAt = responseSelectedAt,
             ResponseConfirmedAt = responseConfirmedAt,
+            GuideEnabled = UsesPositionGuideFlow(),
+            CountdownSec = countdownSec,
+            GuideHalfRangeMm = guideHalfRangeMm,
+            GuideSpeedMmPerSec = guideSpeedMmPerSec,
+            GuideRoundTrips = guideRoundTrips,
+            EndpointPauseSec = endpointPauseSec,
+            HapticFocusSec = ResolveHapticFocusDurationSec(),
+            MovementGuideStartedAt = _movementGuideStartedAt,
+            MovementGuideEndedAt = _movementGuideEndedAt,
+            HapticFocusStartedAt = _hapticFocusStartedAt,
+            HapticFocusEndedAt = _hapticFocusEndedAt,
+            ResponseStartedAt = _responseStartedAt,
             SelectedTrackId = 0,
             ConditionId = condition.ConditionId,
             Method = condition.Method.ToString(),
@@ -2477,6 +3233,10 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             DerivedRadiusMm = condition.DerivedRadiusMm,
             DerivedHeightMm = condition.DerivedHeightMm,
             DerivedCurvature = condition.DerivedCurvaturePerMm,
+            FingerRadiusMm = LoggerFingerRadiusMm(),
+            GapMm = LoggerGapMm(),
+            PlaneY = LoggerPlaneY(),
+            PlaneZ = LoggerPlaneZ(),
             DistanceBeforeResponseMm = condition.DistanceMm,
             CurrentStepMm = float.NaN,
             DMinMm = float.NaN,
@@ -2544,9 +3304,24 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             builder.AppendLine($"staircaseProfile: {staircaseProfile}");
             builder.AppendLine($"TrialState: {_state}");
         builder.AppendLine($"trialPhase: {_trialPhase}");
+        builder.AppendLine($"globalTrialIndex: {_nextGlobalTrialIndex}");
         builder.AppendLine($"latestStatus: {_latestStatus}");
         builder.AppendLine($"SelectedResponse: {_selectedResponse}");
         builder.AppendLine($"responseSelectedAt: {_responseSelectedAt}");
+        builder.AppendLine($"guideEnabled: {UsesPositionGuideFlow()}");
+        builder.AppendLine($"guidePhaseTimer: countdownRemaining={CountdownRemainingSec():F2}s, movementElapsed={MovementGuideElapsedSec():F2}s, hapticRemaining={HapticFocusRemainingSec():F2}s, responseElapsed={ResponseElapsedSec():F2}s");
+        builder.AppendLine($"guideHalfRangeMm: {guideHalfRangeMm:F3}");
+        builder.AppendLine($"guideSpeedMmPerSec: {guideSpeedMmPerSec:F3}");
+        builder.AppendLine($"guideRoundTrips: {guideRoundTrips:F3}");
+        builder.AppendLine($"endpointPauseSec: {endpointPauseSec:F3}");
+        builder.AppendLine($"hapticFocusSec: {ResolveHapticFocusDurationSec():F3}");
+        builder.AppendLine($"guideTargetOffsetMm: {_guideTargetOffsetMm:F3}");
+        builder.AppendLine($"guideMotionState: {_guideMotionState}");
+        builder.AppendLine($"movementGuideStartedAt: {(!string.IsNullOrEmpty(_movementGuideStartedAt) ? _movementGuideStartedAt : "none")}");
+        builder.AppendLine($"movementGuideEndedAt: {(!string.IsNullOrEmpty(_movementGuideEndedAt) ? _movementGuideEndedAt : "none")}");
+        builder.AppendLine($"hapticFocusStartedAt: {(!string.IsNullOrEmpty(_hapticFocusStartedAt) ? _hapticFocusStartedAt : "none")}");
+        builder.AppendLine($"hapticFocusEndedAt: {(!string.IsNullOrEmpty(_hapticFocusEndedAt) ? _hapticFocusEndedAt : "none")}");
+        builder.AppendLine($"responseStartedAt: {(!string.IsNullOrEmpty(_responseStartedAt) ? _responseStartedAt : "none")}");
 
         if (_activePracticeTrial != null)
         {
@@ -2575,10 +3350,12 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             builder.AppendLine($"selectedTrackId: {(_selectedTrack != null ? _selectedTrack.TrackId.ToString() : "none")}");
             builder.AppendLine($"trackOrderId: {(_selectedTrack != null ? _selectedTrack.TrackOrderId.ToString() : "none")}");
             builder.AppendLine($"stageOrderIndex: {(_hasSelectedRandomizationEntry ? _selectedRandomizationEntry.StageOrderIndex.ToString() : "none")}");
+            builder.AppendLine($"stageOrderCycle: {(_hasSelectedRandomizationEntry ? _selectedRandomizationEntry.StageOrderCycle.ToString() : "none")}");
             builder.AppendLine($"currentStage: {_currentStage}");
             builder.AppendLine($"stageTargetReversal: {StageTargetReversal()}");
             builder.AppendLine($"currentDistanceMm: {(_selectedTrack != null ? _selectedTrack.CurrentDistanceMm.ToString("F3") : "none")}");
             builder.AppendLine($"currentStepMm: {(_selectedTrack != null ? _selectedTrack.CurrentStepMm.ToString("F3") : "none")}");
+            builder.AppendLine($"lowStartMm: {(_selectedTrack != null ? _selectedTrack.LowStartMm.ToString("F3") : "none")}");
             builder.AppendLine($"highStartMm: {(_selectedTrack != null ? _selectedTrack.HighStartMm.ToString("F3") : "none")}");
             builder.AppendLine($"dMinMm: {(_selectedTrack != null ? _selectedTrack.DMinMm.ToString("F3") : "none")}");
             builder.AppendLine($"dMaxMm: {(_selectedTrack != null ? _selectedTrack.DMaxMm.ToString("F3") : "none")}");
@@ -2629,6 +3406,7 @@ public class Experiment2ToHTrialManager : MonoBehaviour
                 builder.AppendLine($"startType: {_selectedTrack.StartType}");
                 builder.AppendLine($"currentDistanceMm: {_selectedTrack.CurrentDistanceMm:F3}");
                 builder.AppendLine($"currentStepMm: {_selectedTrack.CurrentStepMm:F3}");
+                builder.AppendLine($"lowStartMm: {_selectedTrack.LowStartMm:F3}");
                 builder.AppendLine($"highStartMm: {_selectedTrack.HighStartMm:F3}");
                 builder.AppendLine($"dMinMm: {_selectedTrack.DMinMm:F3}");
                 builder.AppendLine($"dMaxMm: {_selectedTrack.DMaxMm:F3}");
@@ -2679,6 +3457,10 @@ public class Experiment2ToHTrialManager : MonoBehaviour
             builder.AppendLine($"derivedHeightMm: {manager.CurveHeightDepth * 1000.0f:F3}");
             builder.AppendLine($"derivedCurvature: {manager.KappaPerMm:F5} 1/mm");
             builder.AppendLine($"alpha: {manager.Delay:F4}");
+            builder.AppendLine($"fingerRadiusM: {manager.FingerRadius:F6}");
+            builder.AppendLine($"gapM: {manager.Gap:F6}");
+            builder.AppendLine($"planeY: {manager.PlaneYZ.y:F6}");
+            builder.AppendLine($"planeZ: {manager.PlaneYZ.z:F6}");
         }
 
         if (autdController != null)
@@ -2730,6 +3512,59 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         return builder.ToString();
     }
 
+    private bool UsesPositionGuideFlow()
+    {
+        return enablePositionGuideFlow
+            && staircaseProfile == Experiment2ToHStaircaseProfile.PositionOnly4Theta;
+    }
+
+    private void ValidatePositionGuideSettings()
+    {
+        if (guideDisplayCalibration != null)
+        {
+            guideDisplayCalibration.Validate();
+        }
+
+        countdownSec = Mathf.Max(0.0f, countdownSec);
+        guideHalfRangeMm = Mathf.Max(0.0f, guideHalfRangeMm);
+        guideSpeedMmPerSec = Mathf.Max(0.0f, guideSpeedMmPerSec);
+        guideRoundTrips = Mathf.Max(0.5f, guideRoundTrips);
+        hapticFocusSec = Mathf.Max(0.0f, hapticFocusSec);
+        endpointPauseSec = Mathf.Max(0.0f, endpointPauseSec);
+        guideCircleRadiusMm = Mathf.Max(0.1f, guideCircleRadiusMm);
+        touchFrameWidthM = Mathf.Max(0.001f, touchFrameWidthM);
+        guideFingerRadiusM = Mathf.Max(0.001f, guideFingerRadiusM);
+        guideCenterYNormalized = Mathf.Clamp(guideCenterYNormalized, 0.1f, 0.9f);
+    }
+
+    private float CountdownRemainingSec()
+    {
+        return _state == Experiment2ToHTrialState.Countdown
+            ? Mathf.Max(0.0f, countdownSec - (Time.realtimeSinceStartup - _countdownStartRealtime))
+            : 0.0f;
+    }
+
+    private float MovementGuideElapsedSec()
+    {
+        return _state == Experiment2ToHTrialState.MovementGuide
+            ? Mathf.Max(0.0f, Time.realtimeSinceStartup - _movementGuideStartRealtime)
+            : 0.0f;
+    }
+
+    private float HapticFocusRemainingSec()
+    {
+        return _state == Experiment2ToHTrialState.HapticFocus
+            ? Mathf.Max(0.0f, _hapticFocusUntilRealtime - Time.realtimeSinceStartup)
+            : 0.0f;
+    }
+
+    private float ResponseElapsedSec()
+    {
+        return _state == Experiment2ToHTrialState.Response
+            ? Mathf.Max(0.0f, Time.realtimeSinceStartup - _responseStartRealtime)
+            : 0.0f;
+    }
+
     private void ConfigureProfileDependencies()
     {
         _randomizationLoader.SetProfile(staircaseProfile);
@@ -2737,8 +3572,14 @@ public class Experiment2ToHTrialManager : MonoBehaviour
         if (logger != null)
         {
             logger.IncludeMethodSpecificColumns =
-                staircaseProfile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific;
+                UsesMethodSpecificRuntimeProfile(staircaseProfile);
         }
+    }
+
+    private static bool UsesMethodSpecificRuntimeProfile(Experiment2ToHStaircaseProfile profile)
+    {
+        return profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
+            || profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta;
     }
 
     private void EnsureReferences()

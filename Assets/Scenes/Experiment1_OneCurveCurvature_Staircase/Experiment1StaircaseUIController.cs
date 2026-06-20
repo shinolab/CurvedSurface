@@ -366,6 +366,9 @@ public sealed class Experiment1StaircaseUIController : MonoBehaviour
         var registrationActive = _lastState == Experiment1StaircaseTrialState.ParticipantRegistration;
         var practiceActive = IsPracticeState(_lastState);
         var instructionActive = IsInstructionState(_lastState);
+        var guideCueActive = _lastState == Experiment1StaircaseTrialState.Countdown ||
+                             _lastState == Experiment1StaircaseTrialState.MovementGuide ||
+                             _lastState == Experiment1StaircaseTrialState.HapticFocus;
 
         if (viewMode == Experiment1ViewMode.Participant)
         {
@@ -375,14 +378,39 @@ public sealed class Experiment1StaircaseUIController : MonoBehaviour
 
             _debugPanel.gameObject.SetActive(false);
             if (_viewModeLabelPanel != null) _viewModeLabelPanel.gameObject.SetActive(false);
-            _statusPanel.gameObject.SetActive(!registrationActive);
+            _statusPanel.gameObject.SetActive(!registrationActive && !guideCueActive);
             _instructionPanel.gameObject.SetActive(!registrationActive);
             if (_statusText != null) _statusText.fontSize = instructionActive ? 44 : participantStatusFontSize;
             if (_instructionText != null) _instructionText.fontSize = instructionActive || practiceActive ? 36 : participantInstructionFontSize;
 
-            if (practiceActive)
+            if (_lastState == Experiment1StaircaseTrialState.HapticFocus)
             {
-                SetAnchors(_instructionPanel, new Vector2(0.52f, 0.06f), new Vector2(0.96f, 0.33f));
+                SetAnchors(_instructionPanel, new Vector2(0.18f, 0.68f), new Vector2(0.82f, 0.82f));
+                if (_instructionText != null) _instructionText.fontSize = 44;
+            }
+            else if (_lastState == Experiment1StaircaseTrialState.Countdown ||
+                     _lastState == Experiment1StaircaseTrialState.MovementGuide)
+            {
+                SetAnchors(_instructionPanel, Vector2.zero, Vector2.zero);
+                _instructionPanel.gameObject.SetActive(false);
+            }
+            else if (practiceActive)
+            {
+                if (_lastState == Experiment1StaircaseTrialState.PracticeInstruction && _lastPracticeIndex == 1)
+                {
+                    SetAnchors(_instructionPanel, new Vector2(0.14f, 0.04f), new Vector2(0.86f, 0.30f));
+                    if (_instructionText != null) _instructionText.fontSize = 30;
+                }
+                else if (_lastState == Experiment1StaircaseTrialState.PracticeInstruction)
+                {
+                    SetAnchors(_instructionPanel, new Vector2(0.14f, 0.04f), new Vector2(0.86f, 0.26f));
+                    if (_instructionText != null) _instructionText.fontSize = 30;
+                }
+                else
+                {
+                    SetAnchors(_instructionPanel, new Vector2(0.14f, 0.04f), new Vector2(0.86f, 0.30f));
+                    if (_instructionText != null) _instructionText.fontSize = 32;
+                }
             }
             else if (instructionActive)
             {
@@ -443,6 +471,12 @@ public sealed class Experiment1StaircaseUIController : MonoBehaviour
                 return "Main Experiment";
             case Experiment1StaircaseTrialState.ResumeConfirmation:
                 return "Resume";
+            case Experiment1StaircaseTrialState.Countdown:
+                return string.Empty;
+            case Experiment1StaircaseTrialState.MovementGuide:
+                return string.Empty;
+            case Experiment1StaircaseTrialState.HapticFocus:
+                return string.Empty;
         }
 
         if (_lastState == Experiment1StaircaseTrialState.Finished)
@@ -488,8 +522,9 @@ public sealed class Experiment1StaircaseUIController : MonoBehaviour
                 var selected = string.IsNullOrEmpty(_lastSelectedResponseCode)
                     ? "Selected: -"
                     : $"Selected: {_lastSelectedResponseCode}";
-                return "C: The screen curve is more curved than what you felt.\n"
-                    + "F: The screen curve is flatter than what you felt.\n\n"
+                return "Compare what you felt with the screen curve.\n\n"
+                    + "If what you felt was more curved, press C.\n"
+                    + "If what you felt was flatter, press F.\n\n"
                     + selected + "\n\n"
                     + "Press [Enter] to confirm.";
             }
@@ -525,13 +560,24 @@ public sealed class Experiment1StaircaseUIController : MonoBehaviour
                     + "Press [Space] when you are ready to continue.";
             case Experiment1StaircaseTrialState.TrialReady:
                 return "Press [S] to begin.";
+            case Experiment1StaircaseTrialState.Countdown:
+                return string.Empty;
+            case Experiment1StaircaseTrialState.MovementGuide:
+                return string.Empty;
+            case Experiment1StaircaseTrialState.HapticFocus:
+                return "Keep moving and feel the curve.";
             case Experiment1StaircaseTrialState.StimulusActive:
                 var mainSelected = _lastSelectedResponse == Experiment1StaircaseResponse.None
                     ? "Selected: -"
                     : $"Selected: {Experiment1StaircaseTrack.ResponseCode(_lastSelectedResponse)}";
-                return "Move your finger left and right about 3 strokes.\n\n"
-                    + "C: Screen curve is more curved.\n"
-                    + "F: Screen curve is flatter.\n\n"
+                var responseChoices = _lastTrack != null && _lastTrack.ReversalCount >= 1
+                    ? "What I felt was:\n\n"
+                      + "C: More curved\n"
+                      + "F: Flatter"
+                    : "What I felt was...\n\n"
+                      + "C: More curved than the screen curve\n"
+                      + "F: Flatter than the screen curve";
+                return responseChoices + "\n\n"
                     + mainSelected + "\n\n"
                     + "Press [Enter] to confirm.";
             case Experiment1StaircaseTrialState.ResponseConfirmed:
@@ -559,6 +605,9 @@ public sealed class Experiment1StaircaseUIController : MonoBehaviour
     private static bool ShowsProgress(Experiment1StaircaseTrialState state)
     {
         return state == Experiment1StaircaseTrialState.TrialReady ||
+               state == Experiment1StaircaseTrialState.Countdown ||
+               state == Experiment1StaircaseTrialState.MovementGuide ||
+               state == Experiment1StaircaseTrialState.HapticFocus ||
                state == Experiment1StaircaseTrialState.StimulusActive ||
                state == Experiment1StaircaseTrialState.ResponseConfirmed ||
                state == Experiment1StaircaseTrialState.InterTrial ||

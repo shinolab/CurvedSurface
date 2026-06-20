@@ -425,7 +425,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8bcb51f3d1bf47dcb196e3091cfc6d3f, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  _manager: {fileID: 1627601390}
+  manager: {fileID: 0}
+  width: 0.004
+  length: 0.25
+  planeColor: {r: 0.25, g: 0.9, b: 0.35, a: 1}
 --- !u!23 &335548720
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -730,7 +733,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9f40a6616031468ebe63395b76d9f829, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  _manager: {fileID: 1627601390}
+  manager: {fileID: 0}
+  width: 0.004
+  quality: 100
 --- !u!23 &547470254
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -1023,7 +1028,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "W: 30 mm\ntheta_max: 45 deg"
+  m_text: "W: 30 mm\ntheta_max: 45\xB0"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2100000, guid: 79459efec17a4d00a321bdcc27bbc385, type: 2}
@@ -2623,7 +2628,9 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "r_c: 21.2 mm\nh: 6.2 mm"
+  m_text: 'r_c: 21.2 mm
+
+    h: 6.2 mm'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2100000, guid: 79459efec17a4d00a321bdcc27bbc385, type: 2}
@@ -3037,6 +3044,17 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e72bf1ca2da74db5b58f0de9f57168cd, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  stimulusWidthM: 0.03
+  thetaMaxDeg: 45
+  fingerRadiusM: 0.0078
+  planeYZ: {x: 0, y: 0.21115, z: 0}
+  gapM: -0.006
+  widthStepMm: 5
+  thetaMaxStepDeg: 5
+  widthMinMm: 10
+  widthMaxMm: 80
+  thetaMaxDegMin: 5
+  thetaMaxDegMax: 90
   textRadius: {fileID: 705003534}
   textDepth: {fileID: 1414352260}
 --- !u!1001 &1628759769

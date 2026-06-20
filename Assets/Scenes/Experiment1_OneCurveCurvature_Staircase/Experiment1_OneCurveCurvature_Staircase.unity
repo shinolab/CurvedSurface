@@ -274,8 +274,8 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
+  m_Name:
+  m_EditorClassIdentifier:
   m_Material: {fileID: 0}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_RaycastTarget: 1
@@ -3056,25 +3056,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   textRadius: {fileID: 705003534}
   textDepth: {fileID: 1414352260}
---- !u!114 &1627601395
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1627601388}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 7f486798a3504da580a9d93c9b2dd83a, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  defaultStimulusWidthMm: 30
-  defaultThetaMaxDeg: 45
-  fingerRadiusM: 0.0075
-  planeYZ: {x: 0, y: 0.21, z: 0}
-  gapM: -0.008
-  textRadius: {fileID: 705003534}
-  textDepth: {fileID: 1414352260}
 --- !u!114 &1627601391
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3087,8 +3068,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: efb4fe04359146288591308a27311b91, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  participantId: P001
-  participantNumber: 1
+  participantId: P003
+  participantNumber: 3
   useParticipantNumber: 1
   sessionId: S001
   randomSeed: 0
@@ -3104,7 +3085,7 @@ MonoBehaviour:
   maxPartialReversalProgress: 0.8
   enableResumeFromSnapshot: 0
   resumeSnapshotPath: 
-  useRandomizationMaster: 1
+  useRandomizationMaster: 0
   randomizationRelativePath: Experiment1_Staircase/randomization_master.csv
   allowFallbackRandomizationForDebug: 0
   manager: {fileID: 1627601395}
@@ -3159,6 +3140,8 @@ MonoBehaviour:
   arcVerticalAlignment: 1
   participantAnchorMin: {x: 0.08, y: 0.28}
   participantAnchorMax: {x: 0.92, y: 0.78}
+  practiceParticipantAnchorMin: {x: 0.52, y: 0.34}
+  practiceParticipantAnchorMax: {x: 0.96, y: 0.82}
   experimenterAnchorMin: {x: 0.55, y: 0.56}
   experimenterAnchorMax: {x: 0.98, y: 0.96}
   arcCenterOffsetPx: {x: 0, y: 0}
@@ -3199,6 +3182,25 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   outputFolder: _outputs/experiment1-staircase
+--- !u!114 &1627601395
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1627601388}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7f486798a3504da580a9d93c9b2dd83a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  defaultStimulusWidthMm: 30
+  defaultThetaMaxDeg: 45
+  fingerRadiusM: 0.0075
+  planeYZ: {x: 0, y: 0.21, z: 0}
+  gapM: -0.008
+  textRadius: {fileID: 705003534}
+  textDepth: {fileID: 1414352260}
 --- !u!114 &1627601396
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3214,6 +3216,7 @@ MonoBehaviour:
   virtualCamera: {fileID: 461090273}
   realCamera: {fileID: 889998604}
   disableLegacyCanvas: 1
+  backgroundClearColor: {r: 1, g: 1, b: 1, a: 1}
   experimenterVirtualRect:
     serializedVersion: 2
     x: 0
@@ -3229,6 +3232,13 @@ MonoBehaviour:
   virtualCullingMask: 1
   realCullingMask: 35
   participantBackgroundColor: {r: 1, g: 1, b: 1, a: 1}
+  practiceParticipantVirtualRect:
+    serializedVersion: 2
+    x: 0.04
+    y: 0.22
+    width: 0.42
+    height: 0.56
+  practiceParticipantPreviewThetaMaxRad: 0.7853982
 --- !u!1001 &1628759769
 PrefabInstance:
   m_ObjectHideFlags: 0

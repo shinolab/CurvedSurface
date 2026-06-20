@@ -478,6 +478,7 @@ public class Experiment2ToHUIController : MonoBehaviour
 
         var registrationActive = _lastState == Experiment2ToHTrialState.ParticipantRegistration;
         var practiceParticipantTwoView = viewMode == Experiment2ToHViewMode.Participant && _practiceTwoViewActive && IsPracticeState(_lastState);
+        var practiceParticipantSingleVisual = viewMode == Experiment2ToHViewMode.Participant && IsPracticeSingleVisualState(_lastState);
 
         SetAnchors(_viewModePanel, new Vector2(0.0f, 0.94f), new Vector2(0.28f, 1.0f));
         _viewModePanel.gameObject.SetActive(viewMode == Experiment2ToHViewMode.Experimenter && !registrationActive);
@@ -493,10 +494,12 @@ public class Experiment2ToHUIController : MonoBehaviour
                 practiceParticipantTwoView
                     ? new Vector2(0.96f, 0.90f)
                     : ParticipantMainPanelMax(_lastState));
-            SetAnchors(_statusPanel, participantStatusVisible ? new Vector2(0.22f, 0.84f) : Vector2.zero, participantStatusVisible ? new Vector2(0.78f, 0.97f) : Vector2.zero);
+            SetAnchors(_statusPanel,
+                participantStatusVisible ? ParticipantStatusPanelMin(_lastState) : Vector2.zero,
+                participantStatusVisible ? ParticipantStatusPanelMax(_lastState) : Vector2.zero);
             SetAnchors(_debugPanel, Vector2.zero, Vector2.zero);
 
-            _backgroundPanel.gameObject.SetActive(!registrationActive && !practiceParticipantTwoView);
+            _backgroundPanel.gameObject.SetActive(!registrationActive && !practiceParticipantTwoView && !practiceParticipantSingleVisual);
             _mainPanel.gameObject.SetActive(!registrationActive);
             _statusPanel.gameObject.SetActive(participantStatusVisible);
             _debugPanel.gameObject.SetActive(false);
@@ -591,10 +594,10 @@ public class Experiment2ToHUIController : MonoBehaviour
             case Experiment2ToHTrialState.ParticipantRegistration:
                 return string.Empty;
             case Experiment2ToHTrialState.PracticeInstruction:
-                return FormatPracticeInstructionScreen(BuildPracticeHeader(), _practiceInstructionText);
+                return FormatPracticeInstructionScreen(BuildBodyPracticeHeader(), _practiceInstructionText);
             case Experiment2ToHTrialState.PracticeStimulus:
                 return FormatStimulusScreen(
-                    BuildPracticeHeader(),
+                    BuildBodyPracticeHeader(),
                     "Move your finger left and right about 3 strokes.",
                     "If it feels like one bump, press [1].\n"
                     + "If it feels like two bumps, press [2].");
@@ -620,6 +623,29 @@ public class Experiment2ToHUIController : MonoBehaviour
                     "Press [Space] to resume.");
             case Experiment2ToHTrialState.TrialReady:
                 return ActionText("Press [S] to begin.");
+            case Experiment2ToHTrialState.Countdown:
+                return string.Empty;
+            case Experiment2ToHTrialState.MovementGuide:
+                return string.Empty;
+            case Experiment2ToHTrialState.HapticFocus:
+                return BodyText(BuildHapticFocusText());
+            case Experiment2ToHTrialState.Response:
+                if (HasActivePracticePresentation())
+                {
+                    return FormatStimulusScreen(
+                        string.Empty,
+                        string.Empty,
+                        "If you felt one convex surface, press [1].\n"
+                        + "If you felt two convex surfaces, press [2].",
+                        _selectedResponse != Experiment2ToHResponse.None);
+                }
+
+                return FormatStimulusScreen(
+                    BuildFlowHeader(),
+                    string.Empty,
+                    "If it feels like one, press [1].\n"
+                    + "If it feels like two, press [2].",
+                    _selectedResponse != Experiment2ToHResponse.None);
             case Experiment2ToHTrialState.StimulusActive:
                 return FormatStimulusScreen(
                     string.Empty,
@@ -650,6 +676,46 @@ public class Experiment2ToHUIController : MonoBehaviour
         var count = Mathf.Max(1, _practiceCount);
         var index = Mathf.Clamp(_practiceIndex, 1, count);
         return $"Practice {index} / {count}";
+    }
+
+    private string BuildFlowHeader()
+    {
+        return BuildBodyPracticeHeader();
+    }
+
+    private string BuildBodyPracticeHeader()
+    {
+        return HasActivePracticePresentation() && !_practiceTwoViewActive
+            ? string.Empty
+            : BuildPracticeHeader();
+    }
+
+    private bool HasActivePracticePresentation()
+    {
+        return _practiceIndex > 0 && _practiceCount > 0;
+    }
+
+    private string BuildHapticFocusText()
+    {
+        if (HasActivePracticePresentation())
+        {
+            switch (_practiceIndex)
+            {
+                case 2:
+                    return "Keep moving. In some trials, the convex surfaces may overlap completely.";
+                case 3:
+                    return "Keep moving. In some trials, the convex surfaces may overlap slightly.";
+            }
+        }
+
+        return "Keep moving and decide the number.";
+    }
+
+    private string FormatFlowScreen(string title, string body)
+    {
+        var header = BuildFlowHeader();
+        var fullTitle = string.IsNullOrWhiteSpace(header) ? title : $"{header}\n{title}";
+        return FormatInstructionScreen(fullTitle, body);
     }
 
     private string BuildProgressText(Experiment2ToHTrialState state)
@@ -686,6 +752,18 @@ public class Experiment2ToHUIController : MonoBehaviour
 
     private string BuildParticipantStatusText(Experiment2ToHTrialState state)
     {
+        if (HasActivePracticePresentation() && IsPracticeState(state))
+        {
+            if (state == Experiment2ToHTrialState.Response)
+            {
+                return $"<b>{BuildPracticeHeader()}</b>\n"
+                    + "<size=18>\n</size>"
+                    + $"<size={participantBodyFontSize}>Please report the number of convex surfaces you perceived.</size>";
+            }
+
+            return $"<b>{BuildPracticeHeader()}</b>";
+        }
+
         switch (state)
         {
             case Experiment2ToHTrialState.HeadphoneInstruction:
@@ -716,17 +794,28 @@ public class Experiment2ToHUIController : MonoBehaviour
     private string FormatInstructionScreen(string title, string body, string action = null)
     {
         var builder = new StringBuilder(256);
-        builder.Append(TitleText(title));
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            builder.Append(TitleText(title));
+        }
 
         if (!string.IsNullOrWhiteSpace(body))
         {
-            builder.Append("\n\n");
+            if (builder.Length > 0)
+            {
+                builder.Append("\n\n");
+            }
+
             builder.Append(BodyText(body));
         }
 
         if (!string.IsNullOrWhiteSpace(action))
         {
-            builder.Append("\n\n");
+            if (builder.Length > 0)
+            {
+                builder.Append("\n\n");
+            }
+
             builder.Append(ActionText(action));
         }
 
@@ -756,14 +845,26 @@ public class Experiment2ToHUIController : MonoBehaviour
 
     private string FormatPracticeInstructionScreen(string title, string body)
     {
-        const string startAction = "Press [S] to start.";
         var normalizedBody = (body ?? string.Empty).Replace("\r\n", "\n").Trim();
         var action = string.Empty;
-
-        if (normalizedBody.EndsWith(startAction, System.StringComparison.Ordinal))
+        var actionOptions = new[]
         {
-            action = startAction;
-            normalizedBody = normalizedBody.Substring(0, normalizedBody.Length - startAction.Length).TrimEnd();
+            "Press [S] to start.",
+            "Press [S] to continue.",
+            "Press [S] to answer.",
+        };
+
+        for (var i = 0; i < actionOptions.Length; i++)
+        {
+            var actionOption = actionOptions[i];
+            if (!normalizedBody.EndsWith(actionOption, System.StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            action = actionOption;
+            normalizedBody = normalizedBody.Substring(0, normalizedBody.Length - actionOption.Length).TrimEnd();
+            break;
         }
 
         return string.IsNullOrEmpty(action)
@@ -771,7 +872,7 @@ public class Experiment2ToHUIController : MonoBehaviour
             : FormatInstructionScreen(title, normalizedBody, action);
     }
 
-    private string FormatStimulusScreen(string title, string movementText, string choiceText)
+    private string FormatStimulusScreen(string title, string movementText, string choiceText, bool showConfirmAction = true)
     {
         var builder = new StringBuilder(256);
         if (!string.IsNullOrWhiteSpace(title))
@@ -780,14 +881,23 @@ public class Experiment2ToHUIController : MonoBehaviour
             builder.Append("\n\n");
         }
 
-        builder.Append(BodyText(movementText));
-        builder.Append("\n\n");
+        if (!string.IsNullOrWhiteSpace(movementText))
+        {
+            builder.Append(BodyText(movementText));
+            builder.Append("\n\n");
+        }
+
         builder.Append(ChoiceText(choiceText));
         builder.Append("\n\n");
         builder.Append("\n");
         builder.Append(StatusText($"Selected: {FormatSelectedResponse()}"));
-        builder.Append("\n\n");
-        builder.Append(ActionText("Press [Enter] to confirm."));
+
+        if (showConfirmAction)
+        {
+            builder.Append("\n\n");
+            builder.Append(ActionText("Press [Enter] to confirm."));
+        }
+
         return builder.ToString();
     }
 
@@ -867,7 +977,9 @@ public class Experiment2ToHUIController : MonoBehaviour
 
     private string BuildStatusText(Experiment2ToHTrialState state, Experiment2ToHCondition condition)
     {
-        if (state == Experiment2ToHTrialState.PracticeInstruction || state == Experiment2ToHTrialState.PracticeStimulus)
+        if (state == Experiment2ToHTrialState.PracticeInstruction ||
+            state == Experiment2ToHTrialState.PracticeStimulus ||
+            (_practiceTwoViewActive && IsPracticeState(state)))
         {
             return $"{BuildPracticeHeader()}  |  expected: {(_practiceExpectedResponse.Length > 0 ? _practiceExpectedResponse : "-")}";
         }
@@ -920,28 +1032,73 @@ public class Experiment2ToHUIController : MonoBehaviour
     private static bool IsPracticeState(Experiment2ToHTrialState state)
     {
         return state == Experiment2ToHTrialState.PracticeInstruction
-            || state == Experiment2ToHTrialState.PracticeStimulus;
+            || state == Experiment2ToHTrialState.PracticeStimulus
+            || state == Experiment2ToHTrialState.Countdown
+            || state == Experiment2ToHTrialState.MovementGuide
+            || state == Experiment2ToHTrialState.HapticFocus
+            || state == Experiment2ToHTrialState.Response;
     }
 
     private static bool IsMainProgressState(Experiment2ToHTrialState state)
     {
         return state == Experiment2ToHTrialState.TrialReady
+            || state == Experiment2ToHTrialState.Countdown
+            || state == Experiment2ToHTrialState.MovementGuide
+            || state == Experiment2ToHTrialState.HapticFocus
+            || state == Experiment2ToHTrialState.Response
             || state == Experiment2ToHTrialState.StimulusActive
             || state == Experiment2ToHTrialState.InterTrial;
     }
 
-    private static bool IsParticipantStatusState(Experiment2ToHTrialState state)
+    private bool IsParticipantStatusState(Experiment2ToHTrialState state)
     {
-        return IsMainProgressState(state)
+        return (HasActivePracticePresentation() && IsPracticeState(state))
+            || IsMainProgressState(state)
             || state == Experiment2ToHTrialState.HeadphoneInstruction
             || state == Experiment2ToHTrialState.MainExperimentInstruction
             || state == Experiment2ToHTrialState.ResumeConfirmation;
+    }
+
+    private bool IsPracticeSingleVisualState(Experiment2ToHTrialState state)
+    {
+        return state == Experiment2ToHTrialState.PracticeInstruction
+            && HasActivePracticePresentation()
+            && !_practiceTwoViewActive
+            && _practiceIndex == 1;
+    }
+
+    private Vector2 ParticipantStatusPanelMin(Experiment2ToHTrialState state)
+    {
+        if (HasActivePracticePresentation() && IsPracticeState(state))
+        {
+            return state == Experiment2ToHTrialState.Response
+                ? new Vector2(0.16f, 0.78f)
+                : new Vector2(0.22f, 0.84f);
+        }
+
+        return new Vector2(0.22f, 0.84f);
+    }
+
+    private Vector2 ParticipantStatusPanelMax(Experiment2ToHTrialState state)
+    {
+        if (HasActivePracticePresentation() && IsPracticeState(state))
+        {
+            return state == Experiment2ToHTrialState.Response
+                ? new Vector2(0.84f, 0.97f)
+                : new Vector2(0.78f, 0.97f);
+        }
+
+        return new Vector2(0.78f, 0.97f);
     }
 
     private static bool IsInstructionState(Experiment2ToHTrialState state)
     {
         return state == Experiment2ToHTrialState.PracticeInstruction
             || state == Experiment2ToHTrialState.PracticeStimulus
+            || state == Experiment2ToHTrialState.Countdown
+            || state == Experiment2ToHTrialState.MovementGuide
+            || state == Experiment2ToHTrialState.HapticFocus
+            || state == Experiment2ToHTrialState.Response
             || state == Experiment2ToHTrialState.PracticeFinished
             || state == Experiment2ToHTrialState.HeadphoneInstruction
             || state == Experiment2ToHTrialState.MainExperimentInstruction
@@ -958,6 +1115,18 @@ public class Experiment2ToHUIController : MonoBehaviour
                 return state == Experiment2ToHTrialState.TrialReady
                     ? new Vector2(0.10f, 0.20f)
                     : new Vector2(0.12f, 0.12f);
+            case Experiment2ToHTrialState.Countdown:
+            case Experiment2ToHTrialState.MovementGuide:
+            case Experiment2ToHTrialState.HapticFocus:
+                return new Vector2(0.12f, 0.08f);
+            case Experiment2ToHTrialState.Response:
+                return HasActivePracticePresentation()
+                    ? new Vector2(0.12f, 0.06f)
+                    : new Vector2(0.12f, 0.08f);
+            case Experiment2ToHTrialState.PracticeInstruction:
+                return _practiceIndex > 0 && !_practiceTwoViewActive
+                    ? new Vector2(0.12f, 0.06f)
+                    : new Vector2(0.12f, 0.16f);
             case Experiment2ToHTrialState.HeadphoneInstruction:
             case Experiment2ToHTrialState.MainExperimentInstruction:
             case Experiment2ToHTrialState.BreakInstruction:
@@ -981,6 +1150,18 @@ public class Experiment2ToHUIController : MonoBehaviour
                 return state == Experiment2ToHTrialState.TrialReady
                     ? new Vector2(0.90f, 0.56f)
                     : new Vector2(0.88f, 0.74f);
+            case Experiment2ToHTrialState.Countdown:
+            case Experiment2ToHTrialState.MovementGuide:
+            case Experiment2ToHTrialState.HapticFocus:
+                return new Vector2(0.88f, 0.36f);
+            case Experiment2ToHTrialState.Response:
+                return HasActivePracticePresentation()
+                    ? new Vector2(0.88f, 0.42f)
+                    : new Vector2(0.88f, 0.36f);
+            case Experiment2ToHTrialState.PracticeInstruction:
+                return _practiceIndex > 0 && !_practiceTwoViewActive
+                    ? new Vector2(0.88f, 0.38f)
+                    : new Vector2(0.88f, 0.92f);
             case Experiment2ToHTrialState.HeadphoneInstruction:
             case Experiment2ToHTrialState.MainExperimentInstruction:
             case Experiment2ToHTrialState.BreakInstruction:
@@ -1002,6 +1183,11 @@ public class Experiment2ToHUIController : MonoBehaviour
             case Experiment2ToHTrialState.TrialReady:
             case Experiment2ToHTrialState.Finished:
                 return participantActionFontSize;
+            case Experiment2ToHTrialState.Countdown:
+            case Experiment2ToHTrialState.MovementGuide:
+            case Experiment2ToHTrialState.HapticFocus:
+            case Experiment2ToHTrialState.Response:
+                return participantBodyFontSize;
             case Experiment2ToHTrialState.StimulusActive:
                 return participantBodyFontSize;
             case Experiment2ToHTrialState.PracticeInstruction:
@@ -1018,7 +1204,7 @@ public class Experiment2ToHUIController : MonoBehaviour
         }
     }
 
-    private static TextAlignmentOptions ParticipantTextAlignment(Experiment2ToHTrialState state, bool practiceParticipantTwoView)
+    private TextAlignmentOptions ParticipantTextAlignment(Experiment2ToHTrialState state, bool practiceParticipantTwoView)
     {
         if (practiceParticipantTwoView)
         {
@@ -1036,6 +1222,14 @@ public class Experiment2ToHUIController : MonoBehaviour
                 return TextAlignmentOptions.Top;
             case Experiment2ToHTrialState.StimulusActive:
                 return TextAlignmentOptions.Top;
+            case Experiment2ToHTrialState.Countdown:
+            case Experiment2ToHTrialState.MovementGuide:
+            case Experiment2ToHTrialState.HapticFocus:
+                return TextAlignmentOptions.Center;
+            case Experiment2ToHTrialState.Response:
+                return HasActivePracticePresentation()
+                    ? TextAlignmentOptions.Top
+                    : TextAlignmentOptions.Center;
             case Experiment2ToHTrialState.TrialReady:
                 return TextAlignmentOptions.Center;
             case Experiment2ToHTrialState.Finished:

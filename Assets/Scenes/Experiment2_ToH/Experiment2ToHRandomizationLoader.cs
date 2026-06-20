@@ -18,6 +18,7 @@ public struct Experiment2ToHRandomizationEntry
     public float ThetaMaxRad;
     public Experiment2ToHStartType StartType;
     public float StimulusWidthMm;
+    public float LowStartMm;
     public float HighStartMm;
     public float DMinMm;
     public float DMaxMm;
@@ -31,8 +32,10 @@ public sealed class Experiment2ToHRandomizationLoader
     private const string CsvFileName = "randomization_master.csv";
     private const string LegacyCsvSubfolder = "Experiment2_ToH";
     private const string ThreeThetaCsvSubfolder = "Experiment2_ToH_3Theta";
+    private const string PositionOnly4ThetaCsvSubfolder = "Experiment2_ToH_4Theta_PositionOnly";
     private const string LegacyHeaderLine = "participantId,randomSeed,stageIndex,stageOrderIndex,trackOrderId,conditionId,method,thetaMaxDeg,thetaMaxRad,startType,stimulusWidthMm";
     private const string ThreeThetaHeaderLine = "participantId,randomSeed,stageIndex,stageOrderIndex,trackOrderId,conditionId,method,thetaMaxDeg,thetaMaxRad,startType,stimulusWidthMm,highStartMm,dMinMm,dMaxMm,stepScheduleType";
+    private const string PositionOnly4ThetaHeaderLine = "participantId,randomSeed,stageIndex,stageOrderIndex,trackOrderId,conditionId,method,thetaMaxDeg,thetaMaxRad,startType,stimulusWidthMm,lowStartMm,highStartMm,dMinMm,dMaxMm,stepScheduleType";
 
     private readonly Dictionary<int, Dictionary<int, Experiment2ToHRandomizationEntry>> _stageEntriesByTrackOrderId =
         new Dictionary<int, Dictionary<int, Experiment2ToHRandomizationEntry>>();
@@ -187,6 +190,7 @@ public sealed class Experiment2ToHRandomizationLoader
                 return Fail($"row {rowNumber}: stimulusWidthMm is invalid.");
             }
 
+            var lowStartMm = Experiment2ToHTrack.LowStartForMethod(method, _profile);
             var highStartMm = Experiment2ToHTrack.HighStartForMethod(method, _profile);
             var dMinMm = Experiment2ToHStaircaseDefaults.DistanceMinMm;
             var dMaxMm = Experiment2ToHStaircaseDefaults.DistanceMaxMmForProfile(_profile);
@@ -211,6 +215,30 @@ public sealed class Experiment2ToHRandomizationLoader
 
                 stepScheduleType = cells[14] != null ? cells[14].Trim() : string.Empty;
             }
+            else if (_profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta)
+            {
+                if (!TryParseFloat(cells[11], out lowStartMm))
+                {
+                    return Fail($"row {rowNumber}: lowStartMm is invalid.");
+                }
+
+                if (!TryParseFloat(cells[12], out highStartMm))
+                {
+                    return Fail($"row {rowNumber}: highStartMm is invalid.");
+                }
+
+                if (!TryParseFloat(cells[13], out dMinMm))
+                {
+                    return Fail($"row {rowNumber}: dMinMm is invalid.");
+                }
+
+                if (!TryParseFloat(cells[14], out dMaxMm))
+                {
+                    return Fail($"row {rowNumber}: dMaxMm is invalid.");
+                }
+
+                stepScheduleType = cells[15] != null ? cells[15].Trim() : string.Empty;
+            }
 
             if (participantRandomSeed.HasValue && participantRandomSeed.Value != rowRandomSeed)
             {
@@ -232,6 +260,7 @@ public sealed class Experiment2ToHRandomizationLoader
                 ThetaMaxRad = thetaMaxRad,
                 StartType = startType,
                 StimulusWidthMm = stimulusWidthMm,
+                LowStartMm = lowStartMm,
                 HighStartMm = highStartMm,
                 DMinMm = dMinMm,
                 DMaxMm = dMaxMm,
@@ -264,6 +293,11 @@ public sealed class Experiment2ToHRandomizationLoader
             }
 
             bucket.Add(entry);
+        }
+
+        if (_profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta)
+        {
+            return LoadSingleStageOrderForAllStages(stageBuckets);
         }
 
         for (var stageIndex = 0; stageIndex < Experiment2ToHStaircaseDefaults.StageCount; stageIndex++)
@@ -327,6 +361,94 @@ public sealed class Experiment2ToHRandomizationLoader
             {
                 return Fail($"participant {ParticipantId} has unsupported stageIndex {stageIndex}.");
             }
+        }
+
+        Error = string.Empty;
+        IsLoaded = true;
+        return true;
+    }
+
+    private bool LoadSingleStageOrderForAllStages(
+        Dictionary<int, List<Experiment2ToHRandomizationEntry>> stageBuckets)
+    {
+        foreach (var stageIndex in stageBuckets.Keys)
+        {
+            if (stageIndex != 0)
+            {
+                return Fail($"participant {ParticipantId} has unsupported stageIndex {stageIndex}; {Experiment2ToHStaircaseProfile.PositionOnly4Theta} expects only stageIndex 0.");
+            }
+        }
+
+        if (!stageBuckets.TryGetValue(0, out var stageRows))
+        {
+            return Fail($"participant {ParticipantId} is missing stageIndex 0.");
+        }
+
+        if (stageRows.Count != TracksPerStage)
+        {
+            return Fail($"participant {ParticipantId} stageIndex 0 has {stageRows.Count} rows; expected {TracksPerStage}.");
+        }
+
+        var baseByTrackOrderId = new Dictionary<int, Experiment2ToHRandomizationEntry>(TracksPerStage);
+        var baseByStageOrderIndex = new Dictionary<int, Experiment2ToHRandomizationEntry>(TracksPerStage);
+
+        for (var i = 0; i < stageRows.Count; i++)
+        {
+            var entry = stageRows[i];
+            if (baseByTrackOrderId.ContainsKey(entry.TrackOrderId))
+            {
+                return Fail($"participant {ParticipantId} stageIndex 0 has duplicate trackOrderId {entry.TrackOrderId}.");
+            }
+
+            if (baseByStageOrderIndex.ContainsKey(entry.StageOrderIndex))
+            {
+                return Fail($"participant {ParticipantId} stageIndex 0 has duplicate stageOrderIndex {entry.StageOrderIndex}.");
+            }
+
+            baseByTrackOrderId.Add(entry.TrackOrderId, entry);
+            baseByStageOrderIndex.Add(entry.StageOrderIndex, entry);
+        }
+
+        for (var expected = 1; expected <= TracksPerStage; expected++)
+        {
+            if (!baseByTrackOrderId.ContainsKey(expected))
+            {
+                return Fail($"participant {ParticipantId} stageIndex 0 is missing trackOrderId {expected}.");
+            }
+
+            if (!baseByStageOrderIndex.ContainsKey(expected))
+            {
+                return Fail($"participant {ParticipantId} stageIndex 0 is missing stageOrderIndex {expected}.");
+            }
+        }
+
+        var orderValidationError = ValidateStageOrdering(0, baseByStageOrderIndex);
+        if (!string.IsNullOrEmpty(orderValidationError))
+        {
+            return Fail(orderValidationError);
+        }
+
+        for (var stageIndex = 0; stageIndex < Experiment2ToHStaircaseDefaults.StageCount; stageIndex++)
+        {
+            var byTrackOrderId = new Dictionary<int, Experiment2ToHRandomizationEntry>(TracksPerStage);
+            var byStageOrderIndex = new Dictionary<int, Experiment2ToHRandomizationEntry>(TracksPerStage);
+
+            foreach (var pair in baseByTrackOrderId)
+            {
+                var entry = pair.Value;
+                entry.StageIndex = stageIndex;
+                byTrackOrderId.Add(pair.Key, entry);
+            }
+
+            foreach (var pair in baseByStageOrderIndex)
+            {
+                var entry = pair.Value;
+                entry.StageIndex = stageIndex;
+                byStageOrderIndex.Add(pair.Key, entry);
+            }
+
+            _stageEntriesByTrackOrderId.Add(stageIndex, byTrackOrderId);
+            _stageEntriesByStageOrderIndex.Add(stageIndex, byStageOrderIndex);
         }
 
         Error = string.Empty;
@@ -444,9 +566,21 @@ public sealed class Experiment2ToHRandomizationLoader
 
     public static string DefaultCsvPath(Experiment2ToHStaircaseProfile profile)
     {
-        var subfolder = profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
-            ? ThreeThetaCsvSubfolder
-            : LegacyCsvSubfolder;
+        string subfolder;
+        switch (profile)
+        {
+            case Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific:
+                subfolder = ThreeThetaCsvSubfolder;
+                break;
+            case Experiment2ToHStaircaseProfile.PositionOnly4Theta:
+                subfolder = PositionOnly4ThetaCsvSubfolder;
+                break;
+            case Experiment2ToHStaircaseProfile.Legacy4Theta:
+            default:
+                subfolder = LegacyCsvSubfolder;
+                break;
+        }
+
         return Path.Combine(Application.streamingAssetsPath, subfolder, CsvFileName);
     }
 
@@ -575,6 +709,43 @@ public sealed class Experiment2ToHRandomizationLoader
                 return $"row {rowNumber}: stepScheduleType must be {expectedStepScheduleType}.";
             }
         }
+        else if (_profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta)
+        {
+            if (entry.Method != Experiment2ToHMethod.Position)
+            {
+                return $"row {rowNumber}: method must be Position for {Experiment2ToHStaircaseProfile.PositionOnly4Theta}.";
+            }
+
+            var expectedLowStartMm = Experiment2ToHTrack.LowStartForMethod(entry.Method, _profile);
+            var expectedHighStartMm = Experiment2ToHTrack.HighStartForMethod(entry.Method, _profile);
+            var expectedDMaxMm = Experiment2ToHStaircaseDefaults.DistanceMaxMmForProfile(_profile);
+            var expectedStepScheduleType = Experiment2ToHTrack.StepScheduleTypeFor(entry.Method, _profile);
+
+            if (Mathf.Abs(entry.LowStartMm - expectedLowStartMm) > 0.001f)
+            {
+                return $"row {rowNumber}: lowStartMm must be {expectedLowStartMm:F1}.";
+            }
+
+            if (Mathf.Abs(entry.HighStartMm - expectedHighStartMm) > 0.001f)
+            {
+                return $"row {rowNumber}: highStartMm must be {expectedHighStartMm:F1}.";
+            }
+
+            if (Mathf.Abs(entry.DMinMm - Experiment2ToHStaircaseDefaults.DistanceMinMm) > 0.001f)
+            {
+                return $"row {rowNumber}: dMinMm must be {Experiment2ToHStaircaseDefaults.DistanceMinMm:F1}.";
+            }
+
+            if (Mathf.Abs(entry.DMaxMm - expectedDMaxMm) > 0.001f)
+            {
+                return $"row {rowNumber}: dMaxMm must be {expectedDMaxMm:F1}.";
+            }
+
+            if (!string.Equals(entry.StepScheduleType, expectedStepScheduleType, StringComparison.Ordinal))
+            {
+                return $"row {rowNumber}: stepScheduleType must be {expectedStepScheduleType}.";
+            }
+        }
 
         return string.Empty;
     }
@@ -583,7 +754,7 @@ public sealed class Experiment2ToHRandomizationLoader
         int stageIndex,
         Dictionary<int, Experiment2ToHRandomizationEntry> byStageOrderIndex)
     {
-        if (_profile != Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific)
+        if (_profile == Experiment2ToHStaircaseProfile.Legacy4Theta)
         {
             return string.Empty;
         }
@@ -626,14 +797,30 @@ public sealed class Experiment2ToHRandomizationLoader
 
     private static string HeaderLineForProfile(Experiment2ToHStaircaseProfile profile)
     {
-        return profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
-            ? ThreeThetaHeaderLine
-            : LegacyHeaderLine;
+        switch (profile)
+        {
+            case Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific:
+                return ThreeThetaHeaderLine;
+            case Experiment2ToHStaircaseProfile.PositionOnly4Theta:
+                return PositionOnly4ThetaHeaderLine;
+            case Experiment2ToHStaircaseProfile.Legacy4Theta:
+            default:
+                return LegacyHeaderLine;
+        }
     }
 
     private static int ExpectedColumnCountForProfile(Experiment2ToHStaircaseProfile profile)
     {
-        return profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific ? 15 : 11;
+        switch (profile)
+        {
+            case Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific:
+                return 15;
+            case Experiment2ToHStaircaseProfile.PositionOnly4Theta:
+                return 16;
+            case Experiment2ToHStaircaseProfile.Legacy4Theta:
+            default:
+                return 11;
+        }
     }
 
     private bool Fail(string error)

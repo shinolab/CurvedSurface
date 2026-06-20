@@ -12,6 +12,7 @@ public class Experiment2ToHSceneLayoutController : MonoBehaviour
     [SerializeField] private Rect experimenterVirtualRect = new Rect(0.0f, 0.50f, 0.50f, 0.50f);
     [SerializeField] private Rect experimenterRealRect = new Rect(0.0f, 0.00f, 0.50f, 0.50f);
     [SerializeField] private Rect practiceParticipantVirtualRect = new Rect(0.04f, 0.18f, 0.44f, 0.64f);
+    [SerializeField] private Rect practiceParticipantSingleVisualRect = new Rect(0.18f, 0.42f, 0.64f, 0.40f);
     [SerializeField] private int virtualCullingMask = 1;
     [SerializeField] private int realCullingMask = 35;
 
@@ -19,6 +20,7 @@ public class Experiment2ToHSceneLayoutController : MonoBehaviour
     private Camera _backgroundClearCamera;
     private Experiment2ToHViewMode _currentViewMode = Experiment2ToHViewMode.Participant;
     private bool _practiceParticipantLayoutActive;
+    private bool _practiceParticipantSingleVisualActive;
     private bool _registrationLayoutActive;
 
     private void Awake()
@@ -41,6 +43,12 @@ public class Experiment2ToHSceneLayoutController : MonoBehaviour
     public void SetPracticeParticipantLayoutActive(bool active)
     {
         _practiceParticipantLayoutActive = active;
+        ApplyViewMode(_currentViewMode);
+    }
+
+    public void SetPracticeParticipantSingleVisualActive(bool active)
+    {
+        _practiceParticipantSingleVisualActive = active;
         ApplyViewMode(_currentViewMode);
     }
 
@@ -97,6 +105,10 @@ public class Experiment2ToHSceneLayoutController : MonoBehaviour
         else if (_practiceParticipantLayoutActive)
         {
             ApplyPracticeParticipantLayout();
+        }
+        else if (_practiceParticipantSingleVisualActive)
+        {
+            ApplyPracticeParticipantSingleVisualLayout();
         }
         else
         {
@@ -174,6 +186,23 @@ public class Experiment2ToHSceneLayoutController : MonoBehaviour
         {
             virtualCamera.enabled = true;
             virtualCamera.rect = practiceParticipantVirtualRect;
+            virtualCamera.cullingMask = virtualCullingMask;
+            virtualCamera.clearFlags = CameraClearFlags.SolidColor;
+            virtualCamera.backgroundColor = Color.white;
+        }
+
+        if (realCamera != null)
+        {
+            realCamera.enabled = false;
+        }
+    }
+
+    private void ApplyPracticeParticipantSingleVisualLayout()
+    {
+        if (virtualCamera != null)
+        {
+            virtualCamera.enabled = true;
+            virtualCamera.rect = practiceParticipantSingleVisualRect;
             virtualCamera.cullingMask = virtualCullingMask;
             virtualCamera.clearFlags = CameraClearFlags.SolidColor;
             virtualCamera.backgroundColor = Color.white;

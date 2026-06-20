@@ -25,6 +25,26 @@ public sealed class Experiment1StaircaseRandomizationRow
     public float StepAfterFirstReversal;
     public float StepAfterSecondReversal;
     public int TargetReversals;
+    public float VisualReferenceWidthMm;
+    public string ReferenceDisplayMode;
+    public float ReferenceDisplayWidthMm;
+    public float GuideRangeMm;
+    public float GuideHalfRangeMm;
+    public float GuideSpeedMmPerSec;
+    public int GuideCycles;
+    public float GuideRoundTrips;
+    public float HapticFocusSec;
+    public float HapticFocusSecThisTrial;
+    public string HapticFocusProfile;
+    public float EndpointPauseSec;
+    public float RDisplayMinMm;
+    public float RDisplayMinExtendedMm;
+    public float RDisplaySemicircleMm;
+    public float RDisplayMaxMm;
+    public float RDisplayLowStartMm;
+    public float FingerRadiusMm;
+    public float GapM;
+    public string PlaneYz;
 
     public string CombinationKey =>
         $"{StimulusWidthMm:G9}|{ThetaMaxDeg:G9}|{Method}|{StartType}";
@@ -49,7 +69,7 @@ public sealed class Experiment1StaircaseRandomizationPlan
 
         for (var i = 0; i < _stageRows.Length; i++)
         {
-            _stageRows[i] = new List<Experiment1StaircaseRandomizationRow>(36);
+            _stageRows[i] = new List<Experiment1StaircaseRandomizationRow>(Experiment1StaircaseDefaults.TrackCount);
         }
 
         for (var i = 0; i < _rows.Count; i++)
@@ -124,6 +144,25 @@ public sealed class Experiment1StaircaseRandomizationPlan
                 row.ThetaMaxDeg,
                 row.StartType,
                 row.TrackOrderId));
+            tracks[tracks.Count - 1].ConfigureProfile(
+                row.VisualReferenceWidthMm,
+                row.RDisplayMinMm,
+                row.RDisplaySemicircleMm,
+                row.RDisplayMaxMm,
+                row.RDisplaySemicircleMm,
+                row.RDisplayLowStartMm,
+                row.StepInitial,
+                row.StepAfterFirstReversal,
+                row.StepAfterSecondReversal,
+                row.XStart,
+                true);
+            tracks[tracks.Count - 1].ConfigureGuideProfile(
+                row.GuideRangeMm,
+                row.GuideHalfRangeMm,
+                row.GuideSpeedMmPerSec,
+                row.GuideRoundTrips,
+                row.HapticFocusSec,
+                row.EndpointPauseSec);
         }
 
         return tracks;
@@ -148,7 +187,8 @@ public static class Experiment1StaircaseRandomization
             return false;
         }
 
-        var rows = new List<Experiment1StaircaseRandomizationRow>(180);
+        var rows = new List<Experiment1StaircaseRandomizationRow>(
+            Experiment1StaircaseDefaults.TrackCount * Experiment1StaircaseDefaults.TargetReversals);
         var lines = File.ReadAllLines(path);
         if (lines.Length <= 1)
         {
@@ -286,6 +326,69 @@ public static class Experiment1StaircaseRandomization
             return false;
         }
 
+        row.RDisplayMinMm = GetOptionalFloat(
+            cells,
+            headerIndex,
+            "RDisplayMinMm",
+            GetOptionalFloat(cells, headerIndex, "RDisplayMinExtendedMm", Experiment1StaircaseDefaults.DisplayRadiusMinMm));
+        row.RDisplayMinExtendedMm = GetOptionalFloat(cells, headerIndex, "RDisplayMinExtendedMm", row.RDisplayMinMm);
+        row.RDisplaySemicircleMm = GetOptionalFloat(cells, headerIndex, "RDisplaySemicircleMm", Experiment1StaircaseDefaults.DisplayRadiusSemicircleMm);
+        row.RDisplayMaxMm = GetOptionalFloat(cells, headerIndex, "RDisplayMaxMm", Experiment1StaircaseDefaults.DisplayRadiusMaxMm);
+        row.RDisplayLowStartMm = GetOptionalFloat(cells, headerIndex, "RDisplayLowStartMm", Experiment1StaircaseDefaults.LowStartRDisplayMm);
+        row.VisualReferenceWidthMm = GetOptionalFloat(
+            cells,
+            headerIndex,
+            "visualReferenceWidthMm",
+            row.RDisplaySemicircleMm * 2.0f);
+
+        var rDisplayAtStart = Experiment1StaircaseTrack.RadiusDisplayMmFromX(
+            row.XStart,
+            row.RDisplayMinMm,
+            row.RDisplayMaxMm);
+        row.ReferenceDisplayMode = GetOptional(cells, headerIndex, "referenceDisplayMode");
+        if (string.IsNullOrEmpty(row.ReferenceDisplayMode))
+        {
+            row.ReferenceDisplayMode = Experiment1StaircaseDefaults.ReferenceDisplayMode(
+                rDisplayAtStart,
+                row.RDisplaySemicircleMm);
+        }
+
+        row.ReferenceDisplayWidthMm = GetOptionalFloat(
+            cells,
+            headerIndex,
+            "referenceDisplayWidthMm",
+            Experiment1StaircaseDefaults.ReferenceDisplayWidthMm(
+                rDisplayAtStart,
+                row.RDisplaySemicircleMm));
+        row.GuideRangeMm = GetOptionalFloat(
+            cells,
+            headerIndex,
+            "guideRangeMm",
+            Experiment1StaircaseDefaults.WMatchedGuideRangeMm(row.StimulusWidthMm));
+        row.GuideHalfRangeMm = GetOptionalFloat(
+            cells,
+            headerIndex,
+            "guideHalfRangeMm",
+            row.GuideRangeMm * 0.5f);
+        row.GuideSpeedMmPerSec = GetOptionalFloat(cells, headerIndex, "guideSpeedMmPerSec", Experiment1StaircaseDefaults.WMatchedGuideSpeedMmPerSec);
+        row.GuideCycles = GetOptionalInt(cells, headerIndex, "guideCycles", Mathf.CeilToInt(Experiment1StaircaseDefaults.WMatchedGuideRoundTrips));
+        row.GuideRoundTrips = GetOptionalFloat(cells, headerIndex, "guideRoundTrips", row.GuideCycles);
+        row.HapticFocusSec = GetOptionalFloat(
+            cells,
+            headerIndex,
+            "hapticFocusSec",
+            Experiment1StaircaseDefaults.WMatchedHapticFocusSec(row.StimulusWidthMm));
+        row.HapticFocusSecThisTrial = GetOptionalFloat(cells, headerIndex, "hapticFocusSecThisTrial", row.HapticFocusSec);
+        row.HapticFocusProfile = GetOptional(cells, headerIndex, "hapticFocusProfile");
+        if (string.IsNullOrWhiteSpace(row.HapticFocusProfile))
+        {
+            row.HapticFocusProfile = "ByW_3_4p5_6";
+        }
+        row.EndpointPauseSec = GetOptionalFloat(cells, headerIndex, "endpointPauseSec", Experiment1StaircaseDefaults.WMatchedEndpointPauseSec);
+        row.FingerRadiusMm = GetOptionalFloat(cells, headerIndex, "fingerRadiusMm", 7.8f);
+        row.GapM = GetOptionalFloat(cells, headerIndex, "gapM", -0.006f);
+        row.PlaneYz = GetOptional(cells, headerIndex, "planeYz");
+
         message = string.Empty;
         return true;
     }
@@ -321,12 +424,55 @@ public static class Experiment1StaircaseRandomization
                 return false;
             }
 
-            var expectedXStart = row.StartType == Experiment1StartType.HighStart
-                ? 0.0f
-                : Experiment1StaircaseDefaults.LowStartX;
+            if (row.RDisplayMinMm <= 0.0f ||
+                row.RDisplaySemicircleMm < row.RDisplayMinMm ||
+                row.RDisplayMaxMm < row.RDisplaySemicircleMm ||
+                row.RDisplayLowStartMm < row.RDisplayMinMm ||
+                row.RDisplayLowStartMm > row.RDisplayMaxMm)
+            {
+                message = $"participantId={participantId} has invalid display range for trackId={row.TrackId}";
+                return false;
+            }
+
+            if (row.GuideRangeMm <= 0.0f ||
+                row.GuideHalfRangeMm <= 0.0f ||
+                row.GuideSpeedMmPerSec <= 0.0f ||
+                row.GuideRoundTrips < 0.5f ||
+                row.HapticFocusSec < 0.0f ||
+                row.EndpointPauseSec < 0.0f)
+            {
+                message = $"participantId={participantId} has invalid guide profile for trackId={row.TrackId}";
+                return false;
+            }
+
+            var expectedStartRadius = row.StartType == Experiment1StartType.HighStart
+                ? row.RDisplaySemicircleMm
+                : row.RDisplayLowStartMm;
+            var expectedXStart = Experiment1StaircaseTrack.XFromRDisplayMm(
+                expectedStartRadius,
+                row.RDisplayMinMm,
+                row.RDisplayMaxMm);
             if (!Approximately(row.XStart, expectedXStart))
             {
                 message = $"participantId={participantId} has xStart mismatch for trackId={row.TrackId}";
+                return false;
+            }
+
+            if (row.Method != Experiment1Method.Position)
+            {
+                message = $"participantId={participantId} has non-Position method for trackId={row.TrackId}";
+                return false;
+            }
+
+            if (!Approximately(row.RDisplayMinExtendedMm, row.RDisplayMinMm))
+            {
+                message = $"participantId={participantId} has RDisplayMinExtendedMm/RDisplayMinMm mismatch for trackId={row.TrackId}";
+                return false;
+            }
+
+            if (UsesWMatchedRowProfile(row) && !ValidateWMatchedRuntimeProfile(row, out var runtimeProfileError))
+            {
+                message = $"participantId={participantId} {runtimeProfileError} trackId={row.TrackId}";
                 return false;
             }
 
@@ -347,9 +493,10 @@ public static class Experiment1StaircaseRandomization
             }
         }
 
-        if (uniqueTrackIds.Count != 36 || uniqueCombos.Count != 36)
+        if (uniqueTrackIds.Count != Experiment1StaircaseDefaults.TrackCount ||
+            uniqueCombos.Count != Experiment1StaircaseDefaults.TrackCount)
         {
-            message = $"participantId={participantId} expected 36 unique tracks/combinations but found tracks={uniqueTrackIds.Count}, combos={uniqueCombos.Count}";
+            message = $"participantId={participantId} expected {Experiment1StaircaseDefaults.TrackCount} unique tracks/combinations but found tracks={uniqueTrackIds.Count}, combos={uniqueCombos.Count}";
             return false;
         }
 
@@ -372,11 +519,48 @@ public static class Experiment1StaircaseRandomization
                 stageOrderIndexes.Add(row.StageOrderIndex);
             }
 
-            if (stageCount != 36 || stageTrackIds.Count != 36 || stageOrderIndexes.Count != 36)
+            if (stageCount != Experiment1StaircaseDefaults.TrackCount ||
+                stageTrackIds.Count != Experiment1StaircaseDefaults.TrackCount ||
+                stageOrderIndexes.Count != Experiment1StaircaseDefaults.TrackCount)
             {
-                message = $"participantId={participantId} stage={stage} expected 36 unique rows but found count={stageCount}, trackIds={stageTrackIds.Count}, orderIndexes={stageOrderIndexes.Count}";
+                message = $"participantId={participantId} stage={stage} expected {Experiment1StaircaseDefaults.TrackCount} unique rows but found count={stageCount}, trackIds={stageTrackIds.Count}, orderIndexes={stageOrderIndexes.Count}";
                 return false;
             }
+        }
+
+        message = string.Empty;
+        return true;
+    }
+
+    private static bool UsesWMatchedRowProfile(Experiment1StaircaseRandomizationRow row)
+    {
+        return Approximately(row.VisualReferenceWidthMm, Experiment1StaircaseDefaults.CanonicalizeStimulusWidthMm(row.StimulusWidthMm)) &&
+               Approximately(row.RDisplayMinMm, Experiment1StaircaseDefaults.WMatchedRDisplayMinMm(row.StimulusWidthMm)) &&
+               Approximately(row.RDisplaySemicircleMm, Experiment1StaircaseDefaults.WMatchedRDisplaySemicircleMm(row.StimulusWidthMm)) &&
+               Approximately(row.RDisplayMaxMm, Experiment1StaircaseDefaults.WMatchedRDisplayMaxMm(row.StimulusWidthMm));
+    }
+
+    private static bool ValidateWMatchedRuntimeProfile(Experiment1StaircaseRandomizationRow row, out string message)
+    {
+        if (!Approximately(row.StepInitial, Experiment1StaircaseDefaults.WMatchedStepInitialX) ||
+            !Approximately(row.StepAfterFirstReversal, Experiment1StaircaseDefaults.WMatchedStepAfterFirstReversalX) ||
+            !Approximately(row.StepAfterSecondReversal, Experiment1StaircaseDefaults.WMatchedStepAfterSecondReversalX))
+        {
+            message = "has WMatched step schedule mismatch.";
+            return false;
+        }
+
+        if (!Approximately(row.GuideRangeMm, Experiment1StaircaseDefaults.WMatchedGuideRangeMm(row.StimulusWidthMm)) ||
+            !Approximately(row.GuideHalfRangeMm, Experiment1StaircaseDefaults.WMatchedGuideHalfRangeMm(row.StimulusWidthMm)) ||
+            !Approximately(row.GuideSpeedMmPerSec, Experiment1StaircaseDefaults.WMatchedGuideSpeedMmPerSec) ||
+            !Approximately(row.GuideRoundTrips, Experiment1StaircaseDefaults.WMatchedGuideRoundTrips) ||
+            !Approximately(row.HapticFocusSec, Experiment1StaircaseDefaults.WMatchedHapticFocusSec(row.StimulusWidthMm)) ||
+            !Approximately(row.HapticFocusSecThisTrial, Experiment1StaircaseDefaults.WMatchedHapticFocusSec(row.StimulusWidthMm)) ||
+            !string.Equals(row.HapticFocusProfile, "ByW_3_4p5_6", StringComparison.Ordinal) ||
+            !Approximately(row.EndpointPauseSec, Experiment1StaircaseDefaults.WMatchedEndpointPauseSec))
+        {
+            message = "has WMatched guide/focus profile mismatch.";
+            return false;
         }
 
         message = string.Empty;
@@ -427,6 +611,35 @@ public static class Experiment1StaircaseRandomization
         }
 
         return cells[index];
+    }
+
+    private static string GetOptional(List<string> cells, Dictionary<string, int> headerIndex, string column)
+    {
+        return headerIndex.ContainsKey(column) ? Get(cells, headerIndex, column) : string.Empty;
+    }
+
+    private static int GetOptionalInt(
+        List<string> cells,
+        Dictionary<string, int> headerIndex,
+        string column,
+        int fallback)
+    {
+        return headerIndex.ContainsKey(column) &&
+               int.TryParse(Get(cells, headerIndex, column), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : fallback;
+    }
+
+    private static float GetOptionalFloat(
+        List<string> cells,
+        Dictionary<string, int> headerIndex,
+        string column,
+        float fallback)
+    {
+        return headerIndex.ContainsKey(column) &&
+               float.TryParse(Get(cells, headerIndex, column), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : fallback;
     }
 
     private static bool TryParseInt(

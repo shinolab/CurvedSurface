@@ -1028,7 +1028,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "Position\nW: 30 mm\ntheta_max: 45\xB0\nDistance: 30.0 mm"
+  m_text: "Position\nW: 30 mm\ntheta_max: 45\xB0\nDistance: 20.0 mm"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2100000, guid: 79459efec17a4d00a321bdcc27bbc385, type: 2}
@@ -2571,6 +2571,7 @@ MonoBehaviour:
   FingerVirtual: {fileID: 1279536373}
   FingerReal: {fileID: 1354006397}
   VisualZ: -0.125
+  alignVirtualRendererCenterToComputedCenter: 1
 --- !u!1 &1414352258
 GameObject:
   m_ObjectHideFlags: 0
@@ -3046,10 +3047,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   stimulusWidthM: 0.03
   thetaMaxDeg: 45
-  fingerRadiusM: 0.0075
-  planeYZ: {x: 0, y: 0.21, z: 0}
-  gapM: -0.008
-  curveDistanceM: 0.03
+  fingerRadiusM: 0.0078
+  planeYZ: {x: 0, y: 0.21115, z: 0}
+  gapM: -0.006
+  curveDistanceM: 0.02
   widthStepMm: 5
   thetaMaxStepDeg: 5
   distanceStepMm: 0.5

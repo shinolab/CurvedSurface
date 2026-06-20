@@ -32,6 +32,10 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
     private const string ReferenceCanvasName = "Experiment1ReferenceCanvas";
     private const string ReferencePanelName = "Experiment1ReferenceArcPanel";
     private const string ReferenceArcName = "ReferenceArc";
+    private const string ProjectedWidthMarkerName = "ProjectedWidthMarker";
+    private const string ProjectedWidthMarkerBarName = "ProjectedWidthMarkerBar";
+    private const string ProjectedWidthMarkerLeftTickName = "ProjectedWidthMarkerLeftTick";
+    private const string ProjectedWidthMarkerRightTickName = "ProjectedWidthMarkerRightTick";
 
     [Header("Reference Radius (virtual mm)")]
     [SerializeField] private float referenceRadiusMinMm = 2.0f;
@@ -60,6 +64,12 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
     [SerializeField] private float calibrationBarPx = 300.0f;
     [SerializeField] private float calibrationBarMeasuredMm = 50.0f;
 
+    [Header("Extended Display Radius Mapping")]
+    [SerializeField] private bool useExtendedDisplayRadiusMapping;
+    [SerializeField] private float normalizedLogRadiusDisplayMinMm = NormalizedLogRadiusDisplayMinMm;
+    [SerializeField] private float normalizedLogRadiusDisplaySemicircleMm = NormalizedLogRadiusDisplayMinMm;
+    [SerializeField] private float normalizedLogRadiusDisplayMaxMm = NormalizedLogRadiusDisplayMaxMm;
+
     [Header("UI Mesh Drawing")]
     [SerializeField] private bool visible;
     [SerializeField] private bool showPreviewInExperimenterMode = true;
@@ -67,6 +77,10 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
     [SerializeField] private float lineThicknessPx = 14.0f;
     [SerializeField] private Color panelBackgroundColor = Color.white;
     [SerializeField] private Color arcColor = new Color(1.0f, 0.6352941f, 0.6352941f, 1.0f);
+    [SerializeField] private Color projectedWidthMarkerColor = new Color(0.35f, 0.35f, 0.35f, 1.0f);
+    [SerializeField] private float projectedWidthMarkerThicknessPx = 4.0f;
+    [SerializeField] private float projectedWidthMarkerTickHeightPx = 16.0f;
+    [SerializeField] private float projectedWidthMarkerOffsetPx = 14.0f;
     [SerializeField] private Color calibrationColor = new Color(0.35f, 0.35f, 0.35f, 1.0f);
     [SerializeField] private bool showCalibrationBar = true;
     [SerializeField] private Vector2 experimenterCalibrationBarOffsetPx = new Vector2(0.0f, 18.0f);
@@ -82,6 +96,7 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
 
     private readonly List<TrajectorySample> _trajectory = new List<TrajectorySample>();
     private readonly List<Vector2> _arcPoints = new List<Vector2>();
+    private readonly List<Vector2> _projectedWidthMarkerPoints = new List<Vector2>();
     private float _currentReferenceRadiusMm;
     private float _initialReferenceRadiusMm;
     private float _initialControlU;
@@ -92,11 +107,17 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
     private RectTransform _panelRect;
     private Image _panelBackground;
     private Experiment1ReferenceArcGraphic _arcGraphic;
+    private Experiment1ReferenceArcGraphic _projectedWidthMarkerGraphic;
+    private Image _projectedWidthMarkerBar;
+    private Image _projectedWidthMarkerLeftTick;
+    private Image _projectedWidthMarkerRightTick;
     private Image _calibrationBar;
     private Image _calibrationLeftTick;
     private Image _calibrationRightTick;
     private bool _arcDirty = true;
     private bool _practiceParticipantLayoutActive;
+    private bool _projectedWidthMarkerVisible;
+    private float _projectedWidthMarkerDisplayMm = 10.0f;
 
     private struct TrajectorySample
     {
@@ -122,9 +143,9 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
         : RadiusFromControlU(LowStartInitialU);
     public float ArcHalfWidthMm => arcHalfWidthMm;
     public float EffectiveArcHalfWidthMm => clampArcHalfWidthToRadius
-        ? Mathf.Min(arcHalfWidthMm, Mathf.Max(0.001f, _currentReferenceRadiusMm * 0.999f))
-        : arcHalfWidthMm;
-    public float ArcHalfWidthOverCurrentRadius => _currentReferenceRadiusMm > 0.0f ? arcHalfWidthMm / _currentReferenceRadiusMm : 0.0f;
+        ? Mathf.Min(ResolveArcHalfWidthMm(), Mathf.Max(0.001f, _currentReferenceRadiusMm * 0.999f))
+        : ResolveArcHalfWidthMm();
+    public float ArcHalfWidthOverCurrentRadius => _currentReferenceRadiusMm > 0.0f ? ResolveArcHalfWidthMm() / _currentReferenceRadiusMm : 0.0f;
     public float EffectiveArcHalfWidthOverCurrentRadius => _currentReferenceRadiusMm > 0.0f ? EffectiveArcHalfWidthMm / _currentReferenceRadiusMm : 0.0f;
     public bool IsArcHalfWidthClamped => clampArcHalfWidthToRadius && EffectiveArcHalfWidthMm < arcHalfWidthMm - 0.0001f;
     public ArcVerticalAlignment ArcVerticalAlignmentMode => arcVerticalAlignment;
@@ -142,14 +163,20 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
     public float TargetDisplayWidthMm => targetDisplayWidthMm;
     public bool AutoComputeDisplayScaleFromTargetWidth => autoComputeDisplayScaleFromTargetWidth;
     public float ComputedDisplayScalePxPerVirtualMm => ComputeDisplayScalePxPerVirtualMm();
-    public float ActualDisplayWidthMm => 2.0f * arcHalfWidthMm * displayScalePxPerVirtualMm * ScreenMmPerPx;
+    public float ActualDisplayWidthMm => 2.0f * ResolveArcHalfWidthMm() * displayScalePxPerVirtualMm * ScreenMmPerPx;
     public float CalibrationBarPx => calibrationBarPx;
     public float CalibrationBarMeasuredMm => calibrationBarMeasuredMm;
     public float ScreenMmPerPx => calibrationBarPx > 0.0f ? calibrationBarMeasuredMm / calibrationBarPx : 0.0f;
     public float PhysicalScale => displayScalePxPerVirtualMm * ScreenMmPerPx;
     public float CurrentReferenceRadiusDisplayMm => _currentReferenceRadiusMm * PhysicalScale;
     public float MatchedVisualCurvature => CurrentReferenceRadiusDisplayMm > 0.0f ? 1.0f / CurrentReferenceRadiusDisplayMm : 0.0f;
-    public float CurrentNormalizedLogRadiusX => NormalizedLogRadiusXFromDisplayRadiusMm(CurrentReferenceRadiusDisplayMm);
+    public float CurrentNormalizedLogRadiusX => NormalizedLogRadiusXFromDisplayRadiusMm(CurrentReferenceRadiusDisplayMm, ResolveDisplayRadiusMinMm(), ResolveDisplayRadiusMaxMm());
+    public bool UseExtendedDisplayRadiusMapping => useExtendedDisplayRadiusMapping;
+    public float RDisplayMinExtendedMm => ResolveDisplayRadiusMinMm();
+    public float RDisplaySemicircleMm => ResolveDisplayRadiusSemicircleMm();
+    public float RDisplayMaxMm => ResolveDisplayRadiusMaxMm();
+    public string CurrentReferenceDisplayMode => ResolveReferenceDisplayMode(CurrentReferenceRadiusDisplayMm).ToString();
+    public float CurrentReferenceDisplayWidthMm => ResolveReferenceDisplayWidthMm(CurrentReferenceRadiusDisplayMm);
     public int NumIncreaseKeyPresses { get; private set; }
     public int NumDecreaseKeyPresses { get; private set; }
 
@@ -196,9 +223,19 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
         targetDisplayWidthMm = Mathf.Max(0.001f, targetDisplayWidthMm);
         calibrationBarPx = Mathf.Max(0.001f, calibrationBarPx);
         calibrationBarMeasuredMm = Mathf.Max(0.001f, calibrationBarMeasuredMm);
+        normalizedLogRadiusDisplayMinMm = Mathf.Max(0.001f, normalizedLogRadiusDisplayMinMm);
+        normalizedLogRadiusDisplayMaxMm = Mathf.Max(normalizedLogRadiusDisplayMinMm, normalizedLogRadiusDisplayMaxMm);
+        normalizedLogRadiusDisplaySemicircleMm = Mathf.Clamp(
+            normalizedLogRadiusDisplaySemicircleMm,
+            normalizedLogRadiusDisplayMinMm,
+            normalizedLogRadiusDisplayMaxMm);
         UpdateDisplayScaleFromTargetWidthIfNeeded();
         sampleCount = Mathf.Max(3, sampleCount);
         lineThicknessPx = Mathf.Max(1.0f, lineThicknessPx);
+        projectedWidthMarkerThicknessPx = Mathf.Max(1.0f, projectedWidthMarkerThicknessPx);
+        projectedWidthMarkerTickHeightPx = Mathf.Max(1.0f, projectedWidthMarkerTickHeightPx);
+        projectedWidthMarkerOffsetPx = Mathf.Max(0.0f, projectedWidthMarkerOffsetPx);
+        _projectedWidthMarkerDisplayMm = Mathf.Max(0.0f, _projectedWidthMarkerDisplayMm);
         _arcDirty = true;
     }
 
@@ -286,6 +323,13 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
         ApplyVisibility();
     }
 
+    public void SetProjectedWidthMarker(bool isVisible, float projectedWidthMm)
+    {
+        _projectedWidthMarkerVisible = isVisible && projectedWidthMm > 0.0f;
+        _projectedWidthMarkerDisplayMm = Mathf.Max(0.0f, projectedWidthMm);
+        _arcDirty = true;
+    }
+
     public void SetViewMode(Experiment1ViewMode viewMode)
     {
         if (_viewMode == viewMode && _panelRect != null)
@@ -323,16 +367,73 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
     public void SetNormalizedLogRadiusX(float x)
     {
         var clampedX = Mathf.Clamp01(x);
-        var displayRadiusMm = DisplayRadiusMmFromNormalizedLogRadiusX(clampedX);
+        var displayRadiusMm = DisplayRadiusMmFromNormalizedLogRadiusX(
+            clampedX,
+            ResolveDisplayRadiusMinMm(),
+            ResolveDisplayRadiusMaxMm());
         var virtualRadiusMm = displayRadiusMm / ResolveDisplayMmPerVirtualMm();
         SetReferenceRadius(virtualRadiusMm);
         UpdateArcMesh();
     }
 
+    public void SetNormalizedLogRadiusXForDisplayProfile(
+        float x,
+        float displayMinMm,
+        float displaySemicircleMm,
+        float displayMaxMm,
+        float targetReferenceWidthMm)
+    {
+        ConfigureNormalizedLogDisplayMapping(
+            displayMinMm,
+            displaySemicircleMm,
+            displayMaxMm,
+            true,
+            targetReferenceWidthMm);
+        SetNormalizedLogRadiusX(x);
+    }
+
+    public void ConfigureNormalizedLogDisplayMapping(
+        float displayMinMm,
+        float displaySemicircleMm,
+        float displayMaxMm,
+        bool useExtendedMapping)
+    {
+        ConfigureNormalizedLogDisplayMapping(
+            displayMinMm,
+            displaySemicircleMm,
+            displayMaxMm,
+            useExtendedMapping,
+            displaySemicircleMm * 2.0f);
+    }
+
+    public void ConfigureNormalizedLogDisplayMapping(
+        float displayMinMm,
+        float displaySemicircleMm,
+        float displayMaxMm,
+        bool useExtendedMapping,
+        float targetReferenceWidthMm)
+    {
+        useExtendedDisplayRadiusMapping = useExtendedMapping;
+        normalizedLogRadiusDisplayMinMm = Mathf.Max(0.001f, displayMinMm);
+        normalizedLogRadiusDisplayMaxMm = Mathf.Max(normalizedLogRadiusDisplayMinMm, displayMaxMm);
+        normalizedLogRadiusDisplaySemicircleMm = Mathf.Clamp(
+            displaySemicircleMm,
+            normalizedLogRadiusDisplayMinMm,
+            normalizedLogRadiusDisplayMaxMm);
+        targetDisplayWidthMm = Mathf.Max(0.001f, targetReferenceWidthMm);
+        UpdateDisplayScaleFromTargetWidthIfNeeded();
+        var displayMmPerVirtualMm = ResolveDisplayMmPerVirtualMm();
+        referenceRadiusMinMm = Mathf.Min(referenceRadiusMinMm, normalizedLogRadiusDisplayMinMm / displayMmPerVirtualMm);
+        referenceRadiusMaxMm = Mathf.Max(referenceRadiusMaxMm, normalizedLogRadiusDisplayMaxMm / displayMmPerVirtualMm);
+        _arcDirty = true;
+    }
+
     public static float DisplayRadiusMmFromNormalizedLogRadiusX(float x)
     {
-        return NormalizedLogRadiusDisplayMinMm *
-               Mathf.Pow(NormalizedLogRadiusDisplayMaxMm / NormalizedLogRadiusDisplayMinMm, Mathf.Clamp01(x));
+        return DisplayRadiusMmFromNormalizedLogRadiusX(
+            x,
+            NormalizedLogRadiusDisplayMinMm,
+            NormalizedLogRadiusDisplayMaxMm);
     }
 
     public static float MatchedVisualCurvatureFromNormalizedLogRadiusX(float x)
@@ -342,13 +443,30 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
 
     public static float NormalizedLogRadiusXFromDisplayRadiusMm(float displayRadiusMm)
     {
-        var safeRadius = Mathf.Clamp(
+        return NormalizedLogRadiusXFromDisplayRadiusMm(
             displayRadiusMm,
             NormalizedLogRadiusDisplayMinMm,
             NormalizedLogRadiusDisplayMaxMm);
-        var denominator = Mathf.Log(NormalizedLogRadiusDisplayMaxMm / NormalizedLogRadiusDisplayMinMm);
+    }
+
+    private static float DisplayRadiusMmFromNormalizedLogRadiusX(float x, float displayMinMm, float displayMaxMm)
+    {
+        var minRadius = Mathf.Max(0.001f, displayMinMm);
+        var maxRadius = Mathf.Max(minRadius, displayMaxMm);
+        return minRadius * Mathf.Pow(maxRadius / minRadius, Mathf.Clamp01(x));
+    }
+
+    private static float NormalizedLogRadiusXFromDisplayRadiusMm(float displayRadiusMm, float displayMinMm, float displayMaxMm)
+    {
+        var minRadius = Mathf.Max(0.001f, displayMinMm);
+        var maxRadius = Mathf.Max(minRadius, displayMaxMm);
+        var safeRadius = Mathf.Clamp(
+            displayRadiusMm,
+            minRadius,
+            maxRadius);
+        var denominator = Mathf.Log(maxRadius / minRadius);
         return denominator > 0.000001f
-            ? Mathf.Clamp01(Mathf.Log(safeRadius / NormalizedLogRadiusDisplayMinMm) / denominator)
+            ? Mathf.Clamp01(Mathf.Log(safeRadius / minRadius) / denominator)
             : 0.0f;
     }
 
@@ -381,7 +499,7 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
 
     private void EnsureUi()
     {
-        if (_canvas != null && _panelRect != null && _arcGraphic != null)
+        if (_canvas != null && _panelRect != null && _arcGraphic != null && _projectedWidthMarkerGraphic != null)
         {
             return;
         }
@@ -422,6 +540,14 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
             _arcGraphic = CreateArcGraphic(ReferenceArcName, _panelRect);
         }
 
+        if (_projectedWidthMarkerGraphic == null)
+        {
+            _projectedWidthMarkerGraphic = CreateArcGraphic(ProjectedWidthMarkerName, _panelRect);
+        }
+
+        _projectedWidthMarkerBar ??= CreateCenteredImage(ProjectedWidthMarkerBarName, _panelRect);
+        _projectedWidthMarkerLeftTick ??= CreateCenteredImage(ProjectedWidthMarkerLeftTickName, _panelRect);
+        _projectedWidthMarkerRightTick ??= CreateCenteredImage(ProjectedWidthMarkerRightTickName, _panelRect);
         _calibrationBar ??= CreateImage("CalibrationBar", _panelRect);
         _calibrationLeftTick ??= CreateImage("CalibrationLeftTick", _panelRect);
         _calibrationRightTick ??= CreateImage("CalibrationRightTick", _panelRect);
@@ -446,6 +572,30 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
             if (arcTransform != null)
             {
                 _arcGraphic = arcTransform.GetComponent<Experiment1ReferenceArcGraphic>();
+            }
+
+            var markerTransform = _panelRect.Find(ProjectedWidthMarkerName);
+            if (markerTransform != null)
+            {
+                _projectedWidthMarkerGraphic = markerTransform.GetComponent<Experiment1ReferenceArcGraphic>();
+            }
+
+            var markerBarTransform = _panelRect.Find(ProjectedWidthMarkerBarName);
+            if (markerBarTransform != null)
+            {
+                _projectedWidthMarkerBar = markerBarTransform.GetComponent<Image>();
+            }
+
+            var markerLeftTickTransform = _panelRect.Find(ProjectedWidthMarkerLeftTickName);
+            if (markerLeftTickTransform != null)
+            {
+                _projectedWidthMarkerLeftTick = markerLeftTickTransform.GetComponent<Image>();
+            }
+
+            var markerRightTickTransform = _panelRect.Find(ProjectedWidthMarkerRightTickName);
+            if (markerRightTickTransform != null)
+            {
+                _projectedWidthMarkerRightTick = markerRightTickTransform.GetComponent<Image>();
             }
         }
     }
@@ -511,6 +661,21 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
         return image;
     }
 
+    private static Image CreateCenteredImage(string objectName, RectTransform parent)
+    {
+        var imageObject = new GameObject(objectName);
+        imageObject.transform.SetParent(parent, false);
+
+        var rect = imageObject.AddComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0.5f, 0.5f);
+        rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+
+        var image = imageObject.AddComponent<Image>();
+        image.raycastTarget = false;
+        return image;
+    }
+
     private void ApplyViewMode(Experiment1ViewMode viewMode)
     {
         if (_panelRect == null)
@@ -565,9 +730,10 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
         var panelSize = _panelRect.rect.size;
         var center = arcCenterOffsetPx;
         var rMm = Mathf.Max(referenceRadiusMinMm, _currentReferenceRadiusMm);
+        var baseArcHalfWidthMm = ResolveArcHalfWidthMm();
         var drawHalfWidthMm = clampArcHalfWidthToRadius
-            ? Mathf.Min(arcHalfWidthMm, Mathf.Max(0.001f, rMm * 0.999f))
-            : arcHalfWidthMm;
+            ? Mathf.Min(baseArcHalfWidthMm, Mathf.Max(0.001f, rMm * 0.999f))
+            : baseArcHalfWidthMm;
         var edgeRoot = Mathf.Sqrt(Mathf.Max(0.0f, rMm * rMm - drawHalfWidthMm * drawHalfWidthMm));
 
         for (var i = 0; i < samples; i++)
@@ -588,9 +754,67 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
         }
 
         _arcGraphic.SetArc(_arcPoints, lineThicknessPx, arcColor);
+        UpdateProjectedWidthMarker(center, rMm, drawHalfWidthMm, edgeRoot);
         UpdateCalibrationBar(panelSize);
         _arcDirty = false;
         _panelRect.hasChanged = false;
+    }
+
+    private void UpdateProjectedWidthMarker(Vector2 center, float rMm, float drawHalfWidthMm, float edgeRoot)
+    {
+        _projectedWidthMarkerPoints.Clear();
+
+        _projectedWidthMarkerGraphic?.SetArc(_projectedWidthMarkerPoints, projectedWidthMarkerThicknessPx, projectedWidthMarkerColor);
+
+        if (!_projectedWidthMarkerVisible || _projectedWidthMarkerDisplayMm <= 0.0f)
+        {
+            SetProjectedWidthMarkerImagesVisible(false);
+            return;
+        }
+
+        var displayMmPerVirtualMm = ResolveDisplayMmPerVirtualMm();
+        var markerHalfWidthMm = Mathf.Min(
+            drawHalfWidthMm,
+            (_projectedWidthMarkerDisplayMm * 0.5f) / Mathf.Max(0.000001f, displayMmPerVirtualMm));
+        if (markerHalfWidthMm <= 0.0001f)
+        {
+            SetProjectedWidthMarkerImagesVisible(false);
+            return;
+        }
+
+        var topRoot = Mathf.Sqrt(Mathf.Max(0.0f, rMm * rMm));
+        var topYMm = arcVerticalAlignment == ArcVerticalAlignment.EdgeAligned
+            ? topRoot - edgeRoot
+            : rMm - topRoot;
+        var topYPx = arcVerticalAlignment == ArcVerticalAlignment.EdgeAligned
+            ? topYMm * displayScalePxPerVirtualMm
+            : -topYMm * displayScalePxPerVirtualMm;
+        var widthPx = markerHalfWidthMm * 2.0f * displayScalePxPerVirtualMm;
+        var y = center.y + topYPx + lineThicknessPx * 0.5f + projectedWidthMarkerOffsetPx;
+
+        SetProjectedWidthMarkerImagesVisible(true);
+        ConfigureImage(
+            _projectedWidthMarkerBar,
+            new Vector2(center.x, y),
+            new Vector2(widthPx, projectedWidthMarkerThicknessPx),
+            projectedWidthMarkerColor);
+        ConfigureImage(
+            _projectedWidthMarkerLeftTick,
+            new Vector2(center.x - widthPx * 0.5f, y),
+            new Vector2(projectedWidthMarkerThicknessPx, projectedWidthMarkerTickHeightPx),
+            projectedWidthMarkerColor);
+        ConfigureImage(
+            _projectedWidthMarkerRightTick,
+            new Vector2(center.x + widthPx * 0.5f, y),
+            new Vector2(projectedWidthMarkerThicknessPx, projectedWidthMarkerTickHeightPx),
+            projectedWidthMarkerColor);
+    }
+
+    private void SetProjectedWidthMarkerImagesVisible(bool isVisible)
+    {
+        SetImageVisible(_projectedWidthMarkerBar, isVisible);
+        SetImageVisible(_projectedWidthMarkerLeftTick, isVisible);
+        SetImageVisible(_projectedWidthMarkerRightTick, isVisible);
     }
 
     private void UpdateCalibrationBar(Vector2 panelSize)
@@ -715,6 +939,67 @@ public class Experiment1ReferenceCurveController : MonoBehaviour
     {
         var scale = PhysicalScale;
         return scale > 0.000001f ? scale : FallbackDisplayMmPerVirtualMm;
+    }
+
+    private float ResolveArcHalfWidthMm()
+    {
+        if (!useExtendedDisplayRadiusMapping)
+        {
+            return Mathf.Max(0.001f, arcHalfWidthMm);
+        }
+
+        var displayMmPerVirtualMm = ResolveDisplayMmPerVirtualMm();
+        var displayHalfWidthMm = ResolveReferenceDisplayWidthMm(CurrentReferenceRadiusDisplayMm) * 0.5f;
+        return Mathf.Max(0.001f, displayHalfWidthMm / displayMmPerVirtualMm);
+    }
+
+    private float ResolveDisplayRadiusMinMm()
+    {
+        return useExtendedDisplayRadiusMapping
+            ? Mathf.Max(0.001f, normalizedLogRadiusDisplayMinMm)
+            : NormalizedLogRadiusDisplayMinMm;
+    }
+
+    private float ResolveDisplayRadiusSemicircleMm()
+    {
+        if (!useExtendedDisplayRadiusMapping)
+        {
+            return NormalizedLogRadiusDisplayMinMm;
+        }
+
+        return Mathf.Clamp(
+            normalizedLogRadiusDisplaySemicircleMm,
+            ResolveDisplayRadiusMinMm(),
+            ResolveDisplayRadiusMaxMm());
+    }
+
+    private float ResolveDisplayRadiusMaxMm()
+    {
+        return useExtendedDisplayRadiusMapping
+            ? Mathf.Max(ResolveDisplayRadiusMinMm(), normalizedLogRadiusDisplayMaxMm)
+            : NormalizedLogRadiusDisplayMaxMm;
+    }
+
+    private float ResolveReferenceDisplayWidthMm(float rDisplayMm)
+    {
+        if (!useExtendedDisplayRadiusMapping)
+        {
+            return Mathf.Max(0.001f, 2.0f * arcHalfWidthMm * ResolveDisplayMmPerVirtualMm());
+        }
+
+        var safeRadius = Mathf.Clamp(rDisplayMm, ResolveDisplayRadiusMinMm(), ResolveDisplayRadiusMaxMm());
+        var semicircleRadius = ResolveDisplayRadiusSemicircleMm();
+        return safeRadius < semicircleRadius
+            ? safeRadius * 2.0f
+            : semicircleRadius * 2.0f;
+    }
+
+    private Experiment1ReferenceCurveDisplayMode ResolveReferenceDisplayMode(float rDisplayMm)
+    {
+        return useExtendedDisplayRadiusMapping &&
+               rDisplayMm < ResolveDisplayRadiusSemicircleMm()
+            ? Experiment1ReferenceCurveDisplayMode.SmallSemicircle
+            : Experiment1ReferenceCurveDisplayMode.FixedWidthArc;
     }
 
     private float RadiusFromControlU(float u)

@@ -24,7 +24,7 @@ public class Experiment2ToHManager2C2D : MonoBehaviour
 
     [Header("Limits")]
     [SerializeField] private float widthMinMm = 10.0f;
-    [SerializeField] private float widthMaxMm = 15.0f;
+    [SerializeField] private float widthMaxMm = 80.0f;
     [SerializeField] private float distanceMinMm = 0.0f;
     [SerializeField] private float distanceMaxMm = 56.0f;
 
@@ -200,9 +200,24 @@ public class Experiment2ToHManager2C2D : MonoBehaviour
         var minDistance = Mathf.Max(0.0f, distanceMinMm);
         var maxDistance = Mathf.Max(minDistance, distanceMaxMm);
 
-        stimulusWidthMm = Mathf.Clamp(stimulusWidthMm, minWidth, maxWidth);
+        var requestedWidthMm = stimulusWidthMm;
+        var clampedWidthMm = Mathf.Clamp(stimulusWidthMm, minWidth, maxWidth);
+        if (!Mathf.Approximately(clampedWidthMm, requestedWidthMm))
+        {
+            AppendWarning(warnings, $"W clamped from {requestedWidthMm:F1} mm to {clampedWidthMm:F1} mm.");
+        }
+
+        stimulusWidthMm = clampedWidthMm;
+
+        var requestedDistanceMm = curveDistanceMm;
+        var clampedDistanceMm = Mathf.Clamp(curveDistanceMm, minDistance, maxDistance);
+        if (!Mathf.Approximately(clampedDistanceMm, requestedDistanceMm))
+        {
+            AppendWarning(warnings, $"Distance clamped from {requestedDistanceMm:F1} mm to {clampedDistanceMm:F1} mm.");
+        }
+
         thetaMaxRad = Mathf.Clamp(thetaMaxRad, 0.0001f, Mathf.PI * 0.5f);
-        curveDistanceMm = Mathf.Clamp(curveDistanceMm, minDistance, maxDistance);
+        curveDistanceMm = clampedDistanceMm;
 
         FingerRadius = Mathf.Max(0.000001f, fingerRadiusM);
         PlaneYZ = planeYZ;

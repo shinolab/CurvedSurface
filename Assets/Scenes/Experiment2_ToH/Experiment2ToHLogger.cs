@@ -97,6 +97,18 @@ public struct Experiment2ToHStaircaseCsvRow
     public string ConfirmedByKey;
     public string ResponseSelectedAt;
     public string ResponseConfirmedAt;
+    public bool GuideEnabled;
+    public float CountdownSec;
+    public float GuideHalfRangeMm;
+    public float GuideSpeedMmPerSec;
+    public float GuideRoundTrips;
+    public float EndpointPauseSec;
+    public float HapticFocusSec;
+    public string MovementGuideStartedAt;
+    public string MovementGuideEndedAt;
+    public string HapticFocusStartedAt;
+    public string HapticFocusEndedAt;
+    public string ResponseStartedAt;
 
     public int SelectedTrackId;
     public int ConditionId;
@@ -110,6 +122,10 @@ public struct Experiment2ToHStaircaseCsvRow
     public float DerivedRadiusMm;
     public float DerivedHeightMm;
     public float DerivedCurvature;
+    public float FingerRadiusMm;
+    public float GapMm;
+    public float PlaneY;
+    public float PlaneZ;
 
     public float DistanceBeforeResponseMm;
     public float CurrentStepMm;
@@ -148,8 +164,11 @@ public struct Experiment2ToHStaircaseCsvRow
 
     public static string HeaderLine(bool includeMethodSpecificColumns)
     {
+        var guideColumns = includeMethodSpecificColumns
+            ? "guideEnabled,countdownSec,guideHalfRangeMm,guideSpeedMmPerSec,guideRoundTrips,endpointPauseSec,hapticFocusSec,movementGuideStartedAt,movementGuideEndedAt,hapticFocusStartedAt,hapticFocusEndedAt,responseStartedAt,"
+            : string.Empty;
         var conditionColumns = includeMethodSpecificColumns
-            ? "selectedTrackId,conditionId,method,thetaMaxDeg,thetaMaxRad,startType,highStartMm,stimulusWidthMm,derivedRadiusMm,derivedHeightMm,derivedCurvature,"
+            ? "selectedTrackId,conditionId,method,thetaMaxDeg,thetaMaxRad,startType,highStartMm,stimulusWidthMm,derivedRadiusMm,derivedHeightMm,derivedCurvature,fingerRadiusMm,gapMm,planeY,planeZ,"
             : "selectedTrackId,conditionId,method,thetaMaxDeg,thetaMaxRad,startType,stimulusWidthMm,derivedRadiusMm,derivedHeightMm,derivedCurvature,";
         var staircaseColumns = includeMethodSpecificColumns
             ? "distanceBeforeResponseMm,currentStepMm,stepScheduleType,dMinMm,dMaxMm,response,responseCode,directionBeforeResponse,directionAfterResponse,distanceAfterResponseMm,isReversal,reversalCount,reversalIndex,reversalDistanceMm,reversalDistancesSoFar,trialCountInTrack,trialCountInStage,boundaryWarningCount,trackState,finishReason,trackThresholdMm,trackThresholdSourceReversals,"
@@ -160,6 +179,7 @@ public struct Experiment2ToHStaircaseCsvRow
             + "timestamp,globalTrialIndex,currentStage,stageTargetReversal,stageCandidateCount,"
             + "randomizationCsvPath,randomizationLoaded,randomizationStageIndex,stageOrderIndex,trackOrderId,stageOrderCycle,"
             + "trialStateBeforeConfirm,trialStateAfterConfirm,selectedResponseBeforeConfirm,confirmedByKey,responseSelectedAt,responseConfirmedAt,"
+            + guideColumns
             + conditionColumns
             + staircaseColumns
             + "activeTrackCount,normalFinishedTrackCount,censoredLowCount,censoredHighCount,censoredTrackCount,"
@@ -204,13 +224,36 @@ public struct Experiment2ToHStaircaseCsvRow
             Csv(ConfirmedByKey),
             Csv(ResponseSelectedAt),
             Csv(ResponseConfirmedAt),
+        };
+
+        if (includeMethodSpecificColumns)
+        {
+            cells.AddRange(new[]
+            {
+                GuideEnabled ? "1" : "0",
+                FloatOrEmpty(CountdownSec),
+                FloatOrEmpty(GuideHalfRangeMm),
+                FloatOrEmpty(GuideSpeedMmPerSec),
+                FloatOrEmpty(GuideRoundTrips),
+                FloatOrEmpty(EndpointPauseSec),
+                FloatOrEmpty(HapticFocusSec),
+                Csv(MovementGuideStartedAt),
+                Csv(MovementGuideEndedAt),
+                Csv(HapticFocusStartedAt),
+                Csv(HapticFocusEndedAt),
+                Csv(ResponseStartedAt),
+            });
+        }
+
+        cells.AddRange(new[]
+        {
             SelectedTrackId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ConditionId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             Csv(Method),
             Float(ThetaMaxDeg),
             Float(ThetaMaxRad),
             Csv(StartType),
-        };
+        });
 
         if (includeMethodSpecificColumns)
         {
@@ -223,6 +266,18 @@ public struct Experiment2ToHStaircaseCsvRow
             Float(DerivedRadiusMm),
             Float(DerivedHeightMm),
             Float(DerivedCurvature),
+        });
+
+        if (includeMethodSpecificColumns)
+        {
+            cells.Add(FloatOrEmpty(FingerRadiusMm));
+            cells.Add(FloatOrEmpty(GapMm));
+            cells.Add(FloatOrEmpty(PlaneY));
+            cells.Add(FloatOrEmpty(PlaneZ));
+        }
+
+        cells.AddRange(new[]
+        {
             Float(DistanceBeforeResponseMm),
             Float(CurrentStepMm),
         });

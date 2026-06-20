@@ -74,6 +74,31 @@ public struct Experiment1StaircaseCsvRow
     public float ThetaMaxDeg;
     public float ThetaMaxRad;
     public string StartType;
+    public string ReferenceDisplayMode;
+    public float ReferenceDisplayWidthMm;
+    public float VisualReferenceWidthMm;
+    public float GuideRangeMm;
+    public float GuideHalfRangeMm;
+    public float GuideSpeedMmPerSec;
+    public int GuideCycles;
+    public float GuideRoundTrips;
+    public float GuideRoundTripsThisTrial;
+    public float MovementGuideDurationSec;
+    public float HapticFocusSec;
+    public float HapticFocusSecThisTrial;
+    public string HapticFocusProfile;
+    public float EndpointPauseSec;
+    public float StepInitial;
+    public float StepAfterFirstReversal;
+    public float StepAfterSecondReversal;
+    public float RDisplayMinMm;
+    public float RDisplayMinExtendedMm;
+    public float RDisplaySemicircleMm;
+    public float RDisplayMaxMm;
+    public float RDisplayLowStartMm;
+    public float FingerRadiusMm;
+    public float GapM;
+    public string PlaneYz;
 
     public float XBeforeResponse;
     public float RDisplayBeforeResponseMm;
@@ -129,6 +154,10 @@ public struct Experiment1StaircaseCsvRow
         return "rowType,participantId,sessionId,randomSeed,globalTrialIndex,"
             + "currentStage,stageOrderIndex,trackOrderId,"
             + "trackId,conditionId,method,stimulusWidthMm,thetaMaxDeg,thetaMaxRad,startType,"
+            + "referenceDisplayMode,referenceDisplayWidthMm,visualReferenceWidthMm,guideRangeMm,guideHalfRangeMm,guideSpeedMmPerSec,"
+            + "guideCycles,guideRoundTrips,guideRoundTripsThisTrial,movementGuideDurationSec,hapticFocusSec,hapticFocusSecThisTrial,hapticFocusProfile,endpointPauseSec,"
+            + "stepInitial,stepAfterFirstReversal,stepAfterSecondReversal,"
+            + "RDisplayMinMm,RDisplayMinExtendedMm,RDisplaySemicircleMm,RDisplayMaxMm,RDisplayLowStartMm,fingerRadiusMm,gapM,planeYz,"
             + "xBeforeResponse,RDisplayBeforeResponseMm,matchedVisualCurvatureBeforeResponse,"
             + "responseCode,responseKey,responseLabel,"
             + "directionBeforeResponse,directionAfterResponse,"
@@ -159,6 +188,31 @@ public struct Experiment1StaircaseCsvRow
             Float(ThetaMaxDeg),
             Float(ThetaMaxRad),
             Csv(StartType),
+            Csv(ReferenceDisplayMode),
+            Float(ReferenceDisplayWidthMm),
+            Float(VisualReferenceWidthMm),
+            Float(GuideRangeMm),
+            Float(GuideHalfRangeMm),
+            Float(GuideSpeedMmPerSec),
+            GuideCycles.ToString(CultureInfo.InvariantCulture),
+            Float(GuideRoundTrips),
+            Float(GuideRoundTripsThisTrial),
+            Float(MovementGuideDurationSec),
+            Float(HapticFocusSec),
+            Float(HapticFocusSecThisTrial),
+            Csv(HapticFocusProfile),
+            Float(EndpointPauseSec),
+            Float(StepInitial),
+            Float(StepAfterFirstReversal),
+            Float(StepAfterSecondReversal),
+            Float(RDisplayMinMm),
+            Float(RDisplayMinExtendedMm),
+            Float(RDisplaySemicircleMm),
+            Float(RDisplayMaxMm),
+            Float(RDisplayLowStartMm),
+            Float(FingerRadiusMm),
+            Float(GapM),
+            Csv(PlaneYz),
             Float(XBeforeResponse),
             Float(RDisplayBeforeResponseMm),
             Float(MatchedVisualCurvatureBeforeResponse),

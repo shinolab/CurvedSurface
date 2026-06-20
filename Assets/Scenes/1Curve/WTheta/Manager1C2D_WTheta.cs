@@ -9,7 +9,7 @@ public class Manager1C2D_WTheta : MonoBehaviour
     [SerializeField] private float thetaMaxDeg = 45.0f;
     [SerializeField] private float fingerRadiusM = 0.0075f;
     [SerializeField] private Vector3 planeYZ = new Vector3(0.0f, 0.21f, 0.0f);
-    [SerializeField] private float gapM = -0.008f;
+    [SerializeField] private float gapM = -0.006f;
 
     [Header("Input Steps")]
     [SerializeField] private float widthStepMm = 5.0f;

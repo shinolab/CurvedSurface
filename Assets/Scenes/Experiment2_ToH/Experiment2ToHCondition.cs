@@ -10,25 +10,30 @@ public enum Experiment2ToHMethod
 
 public enum Experiment2ToHTrialState
 {
-    ParticipantRegistration,
-    PracticeInstruction,
-    PracticeStimulus,
-    PracticeFinished,
-    HeadphoneInstruction,
-    MainExperimentInstruction,
-    TrialReady,
-    StimulusActive,
-    InterTrial,
-    BreakInstruction,
-    ResumeConfirmation,
-    Finished,
-    Aborted
+    ParticipantRegistration = 0,
+    PracticeInstruction = 1,
+    PracticeStimulus = 2,
+    PracticeFinished = 3,
+    HeadphoneInstruction = 4,
+    MainExperimentInstruction = 5,
+    TrialReady = 6,
+    StimulusActive = 7,
+    InterTrial = 8,
+    BreakInstruction = 9,
+    ResumeConfirmation = 10,
+    Finished = 11,
+    Aborted = 12,
+    Countdown = 13,
+    MovementGuide = 14,
+    HapticFocus = 15,
+    Response = 16,
 }
 
 public enum Experiment2ToHStaircaseProfile
 {
     Legacy4Theta = 0,
     ThreeThetaMethodSpecific = 1,
+    PositionOnly4Theta = 2,
 }
 
 public enum Experiment2ToHThetaPreset
@@ -302,8 +307,7 @@ public class Experiment2ToHTrack
         Experiment2ToHStaircaseProfile profile,
         int reversalCount)
     {
-        if (profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
-            && method == Experiment2ToHMethod.Position)
+        if (UsesPosition421Schedule(method, profile))
         {
             if (reversalCount <= 0) return 4.0f;
             if (reversalCount == 1) return 2.0f;
@@ -319,6 +323,12 @@ public class Experiment2ToHTrack
         Experiment2ToHMethod method,
         Experiment2ToHStaircaseProfile profile)
     {
+        if (profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta
+            && method == Experiment2ToHMethod.Position)
+        {
+            return "Position_4_2_1_Dmax48";
+        }
+
         if (profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
             && method == Experiment2ToHMethod.Position)
         {
@@ -338,6 +348,12 @@ public class Experiment2ToHTrack
         Experiment2ToHMethod method,
         Experiment2ToHStaircaseProfile profile)
     {
+        if (profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta
+            && method == Experiment2ToHMethod.Position)
+        {
+            return 0.0f;
+        }
+
         if (profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
             && method == Experiment2ToHMethod.Position)
         {
@@ -357,6 +373,12 @@ public class Experiment2ToHTrack
         Experiment2ToHMethod method,
         Experiment2ToHStaircaseProfile profile)
     {
+        if (profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta
+            && method == Experiment2ToHMethod.Position)
+        {
+            return 24.0f;
+        }
+
         if (profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
             && method == Experiment2ToHMethod.Position)
         {
@@ -392,6 +414,15 @@ public class Experiment2ToHTrack
             ? HighStartForMethod(method, profile)
             : highStartMm;
         return Mathf.Clamp(resolved, dMinMm, dMaxMm);
+    }
+
+    private static bool UsesPosition421Schedule(
+        Experiment2ToHMethod method,
+        Experiment2ToHStaircaseProfile profile)
+    {
+        return method == Experiment2ToHMethod.Position
+            && (profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
+                || profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta);
     }
 
     public static Experiment2ToHDirection DirectionForResponse(Experiment2ToHResponse response)
@@ -470,6 +501,7 @@ public static class Experiment2ToHStaircaseDefaults
     public const float DistanceMinMm = 0.0f;
     public const float DistanceMaxMm = 56.0f;
     public const float ThreeThetaDistanceMaxMm = 64.0f;
+    public const float PositionOnly4ThetaDistanceMaxMm = 48.0f;
     public const int TargetReversals = 5;
     public const int StageCount = 5;
     public const int BoundaryConfirmCount = 2;
@@ -482,25 +514,38 @@ public static class Experiment2ToHStaircaseDefaults
     public static List<Experiment2ToHTrack> CreateDefaultTracks(Experiment2ToHStaircaseProfile profile)
     {
         var thetaValues = ThetaValuesForProfile(profile);
-        var tracks = new List<Experiment2ToHTrack>(thetaValues.Length * 4);
+        var tracks = new List<Experiment2ToHTrack>(TrackCountForProfile(profile));
 
         var trackId = 1;
         var conditionId = 1;
         AddTracksForMethod(tracks, Experiment2ToHMethod.Position, thetaValues, profile, ref trackId, ref conditionId);
-        AddTracksForMethod(tracks, Experiment2ToHMethod.Strength, thetaValues, profile, ref trackId, ref conditionId);
+
+        if (profile != Experiment2ToHStaircaseProfile.PositionOnly4Theta)
+        {
+            AddTracksForMethod(tracks, Experiment2ToHMethod.Strength, thetaValues, profile, ref trackId, ref conditionId);
+        }
+
         return tracks;
     }
 
     public static float DistanceMaxMmForProfile(Experiment2ToHStaircaseProfile profile)
     {
-        return profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific
-            ? ThreeThetaDistanceMaxMm
-            : DistanceMaxMm;
+        switch (profile)
+        {
+            case Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific:
+                return ThreeThetaDistanceMaxMm;
+            case Experiment2ToHStaircaseProfile.PositionOnly4Theta:
+                return PositionOnly4ThetaDistanceMaxMm;
+            case Experiment2ToHStaircaseProfile.Legacy4Theta:
+            default:
+                return DistanceMaxMm;
+        }
     }
 
     public static int TrackCountForProfile(Experiment2ToHStaircaseProfile profile)
     {
-        return ThetaValuesForProfile(profile).Length * 2 * 2;
+        var methodCount = profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta ? 1 : 2;
+        return ThetaValuesForProfile(profile).Length * 2 * methodCount;
     }
 
     public static int ThetaCountForProfile(Experiment2ToHStaircaseProfile profile)
@@ -510,6 +555,17 @@ public static class Experiment2ToHStaircaseDefaults
 
     public static float[] ThetaValuesForProfile(Experiment2ToHStaircaseProfile profile)
     {
+        if (profile == Experiment2ToHStaircaseProfile.PositionOnly4Theta)
+        {
+            return new[]
+            {
+                25.0f * Mathf.Deg2Rad,
+                45.0f * Mathf.Deg2Rad,
+                65.0f * Mathf.Deg2Rad,
+                85.0f * Mathf.Deg2Rad,
+            };
+        }
+
         if (profile == Experiment2ToHStaircaseProfile.ThreeThetaMethodSpecific)
         {
             return new[]

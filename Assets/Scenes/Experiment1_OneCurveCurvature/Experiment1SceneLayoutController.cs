@@ -16,7 +16,7 @@ public class Experiment1SceneLayoutController : MonoBehaviour
 
     [Header("Participant Layout")]
     [SerializeField] private Color participantBackgroundColor = Color.white;
-    [SerializeField] private Rect practiceParticipantVirtualRect = new Rect(0.04f, 0.22f, 0.42f, 0.56f);
+    [SerializeField] private Rect practiceParticipantVirtualRect = new Rect(0.18f, 0.36f, 0.64f, 0.46f);
     [SerializeField] private float practiceParticipantPreviewThetaMaxRad = 0.7853982f;
 
     private GameObject _legacyCanvas;
@@ -214,7 +214,7 @@ public class Experiment1SceneLayoutController : MonoBehaviour
     {
         if (virtualCamera != null)
         {
-            virtualCamera.enabled = true;
+            virtualCamera.enabled = false;
             virtualCamera.rect = new Rect(0.0f, 0.0f, 1.0f, 1.0f);
             virtualCamera.cullingMask = 0;
             virtualCamera.clearFlags = CameraClearFlags.SolidColor;

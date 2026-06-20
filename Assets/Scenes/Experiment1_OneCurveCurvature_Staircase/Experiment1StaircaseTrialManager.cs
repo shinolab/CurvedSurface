@@ -27,6 +27,47 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
     [SerializeField] private float laterReversalExpectedTrials = 3.0f;
     [SerializeField] private float maxPartialReversalProgress = 0.8f;
 
+    [Header("Experiment Profile")]
+    [SerializeField] private int resumeSchemaVersion = 3;
+    [SerializeField] private string staircaseProfileVersionOverride = "";
+    [SerializeField] private string visualRangeProfileOverride = "";
+    [SerializeField] private string methodProfile = "PositionOnly";
+    [SerializeField] private string stepScheduleProfile = "0.32_0.08_0.02";
+    [SerializeField] private string visualReferenceWidthMode = "Fixed50";
+    [SerializeField] private string rRangeMode = "Fixed";
+    [SerializeField] private string rMinRule = "Fixed5";
+    [SerializeField] private string rSemicircleRule = "Fixed25";
+    [SerializeField] private string rMaxByW = "";
+    [SerializeField] private string lowStartRule = "Fixed1000";
+    [SerializeField] private string guideRangeMode = "Fixed70";
+    [SerializeField] private string guideRangeByW = "";
+    [SerializeField] private string guideHalfRangeByW = "";
+    [SerializeField] private string hapticFocusProfile = "Fixed";
+    [SerializeField] private string hapticFocusSecByW = "";
+
+    [Header("Position Guide Flow")]
+    [SerializeField] private bool enablePositionGuideFlow = false;
+    [SerializeField] private Experiment1DisplayMmCalibrationHelper guideDisplayCalibration = new Experiment1DisplayMmCalibrationHelper();
+    [SerializeField] private float countdownSec = 2.0f;
+    [SerializeField] private float guideHalfRangeMm = 35.0f;
+    [SerializeField] private float guideSpeedMmPerSec = 40.0f;
+    [SerializeField] private int guideCycles = 2;
+    [SerializeField] private float guideRoundTrips = 2.0f;
+    [SerializeField] private float hapticFocusSec = 7.0f;
+    [SerializeField] private float endpointPauseSec = 0.1f;
+    [SerializeField] private float guideCircleRadiusMm = 4.0f;
+    [SerializeField] private float touchFrameWidthM = 0.3465f;
+    [SerializeField] private float guideGapM = -0.006f;
+    [SerializeField] private float guideFingerRadiusM = 0.0078f;
+    [SerializeField, Range(0.1f, 0.9f)] private float guideCenterYNormalized = 0.52f;
+    [SerializeField] private bool showCountdownRing = true;
+    [SerializeField] private bool showVirtualFingerDuringGuide = true;
+    [SerializeField] private Color guideBackgroundColor = Color.white;
+    [SerializeField] private Color guideColor = new Color(1.0f, 0.05f, 0.05f, 1.0f);
+    [SerializeField] private Color virtualFingerColor = new Color(233.0f / 255.0f, 203.0f / 255.0f, 135.0f / 255.0f, 1.0f);
+    [SerializeField] private Color guideBarColor = new Color(0.42f, 0.42f, 0.42f, 1.0f);
+    [SerializeField] private Color guideTextColor = new Color(0.04f, 0.04f, 0.04f, 1.0f);
+
     [Header("Resume")]
     [SerializeField] private bool enableResumeFromSnapshot = false;
     [SerializeField] private string resumeSnapshotPath = "";
@@ -44,7 +85,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
     [SerializeField] private Experiment1StaircaseLogger logger;
     [SerializeField] private Experiment1SceneLayoutController sceneLayout;
 
-    private readonly List<Experiment1StaircaseTrack> _tracks = new List<Experiment1StaircaseTrack>(36);
+    private readonly List<Experiment1StaircaseTrack> _tracks = new List<Experiment1StaircaseTrack>(Experiment1StaircaseDefaults.TrackCount);
     private Experiment1StaircaseTrialState _state = Experiment1StaircaseTrialState.TrialReady;
     private Experiment1StaircaseTrack _activeTrack;
     private Experiment1StaircaseResponse _selectedResponse = Experiment1StaircaseResponse.None;
@@ -79,6 +120,14 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
     private string _lastResponseCode = string.Empty;
     private string _lastDirectionBeforeResponse = string.Empty;
     private string _lastDirectionAfterResponse = string.Empty;
+    private PositionGuideMotionState _guideMotionState = PositionGuideMotionState.Idle;
+    private float _countdownStartRealtime;
+    private float _hapticFocusUntilRealtime;
+    private float _guideLastUpdateRealtime;
+    private float _guideTargetOffsetMm;
+    private float _endpointPauseTimer;
+    private int _completedGuideCycles;
+    private int _completedGuideHalfTrips;
 
     public Experiment1StaircaseTrialState State => _state;
     public Experiment1StaircaseTrack ActiveTrack => _activeTrack;
@@ -103,6 +152,34 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         public string InstructionText;
         public Experiment1Condition Condition;
         public float VisualX;
+        public float VisualReferenceWidthMm;
+        public float RDisplayMinMm;
+        public float RDisplaySemicircleMm;
+        public float RDisplayMaxMm;
+        public float GuideRangeMm;
+        public float GuideHalfRangeMm;
+        public float GuideSpeedMmPerSec;
+        public float GuideRoundTrips;
+        public float HapticFocusSec;
+        public float EndpointPauseSec;
+        public bool VisualHapticCheck;
+        public bool UsesGuideFlow;
+    }
+
+    private enum PositionGuideMotionState
+    {
+        Idle,
+        MovingRight,
+        PauseAtRight,
+        MovingLeft,
+        PauseAtLeft,
+        Complete
+    }
+
+    private struct FingerGuideSample
+    {
+        public float CalibratedFingerXM;
+        public float FingerScreenX;
     }
 
     private void Awake()
@@ -116,6 +193,23 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         firstReversalExpectedTrials = Mathf.Max(0.001f, firstReversalExpectedTrials);
         laterReversalExpectedTrials = Mathf.Max(0.001f, laterReversalExpectedTrials);
         maxPartialReversalProgress = Mathf.Clamp(maxPartialReversalProgress, 0.0f, 0.99f);
+        resumeSchemaVersion = Mathf.Max(1, resumeSchemaVersion);
+        if (guideDisplayCalibration == null)
+        {
+            guideDisplayCalibration = new Experiment1DisplayMmCalibrationHelper();
+        }
+
+        guideDisplayCalibration.Validate();
+        countdownSec = Mathf.Max(0.0f, countdownSec);
+        guideHalfRangeMm = Mathf.Max(0.0f, guideHalfRangeMm);
+        guideSpeedMmPerSec = Mathf.Max(0.0f, guideSpeedMmPerSec);
+        guideCycles = Mathf.Max(1, guideCycles);
+        guideRoundTrips = Mathf.Max(0.5f, guideRoundTrips);
+        hapticFocusSec = Mathf.Max(0.0f, hapticFocusSec);
+        endpointPauseSec = Mathf.Max(0.0f, endpointPauseSec);
+        guideCircleRadiusMm = Mathf.Max(0.5f, guideCircleRadiusMm);
+        touchFrameWidthM = Mathf.Max(0.001f, touchFrameWidthM);
+        guideFingerRadiusM = Mathf.Max(0.001f, guideFingerRadiusM);
     }
 
     private void Start()
@@ -186,12 +280,25 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
                 }
                 break;
             case Experiment1StaircaseTrialState.PracticeInstruction:
-                if (IsPracticeBeginKeyDown())
+                if (_activePractice != null && _activePractice.VisualHapticCheck)
+                {
+                    if (Input.GetKeyDown(KeyCode.Space))
+                    {
+                        BeginPracticeResponseState();
+                    }
+                }
+                else if (IsPracticeBeginKeyDown())
                 {
                     StartPracticeStimulus();
                 }
                 break;
             case Experiment1StaircaseTrialState.PracticeStimulus:
+                if (CanRepeatActivePractice() && Input.GetKeyDown(KeyCode.R))
+                {
+                    RepeatActivePractice();
+                    break;
+                }
+
                 HandleResponseSelectionInput();
                 HandlePracticeConfirmationInput();
                 break;
@@ -228,6 +335,15 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
                     StartCurrentTrial();
                 }
                 break;
+            case Experiment1StaircaseTrialState.Countdown:
+                UpdateCountdownState();
+                break;
+            case Experiment1StaircaseTrialState.MovementGuide:
+                UpdateMovementGuideState();
+                break;
+            case Experiment1StaircaseTrialState.HapticFocus:
+                UpdateHapticFocusState();
+                break;
             case Experiment1StaircaseTrialState.StimulusActive:
                 HandleResponseSelectionInput();
                 HandleResponseConfirmationInput();
@@ -241,6 +357,27 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         }
 
         RefreshUi();
+    }
+
+    private void OnGUI()
+    {
+        if (!enablePositionGuideFlow)
+        {
+            return;
+        }
+
+        if (_state == Experiment1StaircaseTrialState.Countdown)
+        {
+            DrawCountdownOverlay();
+        }
+        else if (_state == Experiment1StaircaseTrialState.MovementGuide)
+        {
+            DrawMovementGuideOverlay();
+        }
+        else if (_state == Experiment1StaircaseTrialState.HapticFocus)
+        {
+            DrawHapticFocusGuideOverlay();
+        }
     }
 
     private void InitializeMainSession()
@@ -316,33 +453,82 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
 
     private void CreatePracticeSpecs()
     {
-        var practice3X = Mathf.Log(70.0f / Experiment1StaircaseDefaults.DisplayRadiusMinMm) /
-                         Mathf.Log(Experiment1StaircaseDefaults.DisplayRadiusMaxMm / Experiment1StaircaseDefaults.DisplayRadiusMinMm);
+        var theta85Rad = 85.0f * Mathf.Deg2Rad;
+        const float p1WidthMm = 30.0f;
+        const float p2WidthMm = 50.0f;
+        const float p3WidthMm = 10.0f;
 
         _practiceSpecs = new[]
         {
             new PracticeSpec
             {
                 PracticeIndex = 1,
-                InstructionText = "In this experiment, you will compare the curvature of the bump you feel with the curvature shown on the screen.\n\nPress [S] to start.",
-                Condition = new Experiment1Condition(-201, Experiment1Method.Position, 40.0f, Mathf.PI * 0.5f, Experiment1StartType.HighStart),
-                VisualX = 0.0f,
+                InstructionText = "First, compare the tactile bump with the visual bump.\n\n"
+                    + "Keep your fingertip where the thread lightly touches it.\n"
+                    + "Move your finger left and right.\n\n"
+                    + "Try to remember the curvature.",
+                Condition = new Experiment1Condition(-201, Experiment1Method.Position, p1WidthMm, theta85Rad, Experiment1StartType.HighStart),
+                VisualX = PracticeXFromDisplayRadiusMm(50.0f, p1WidthMm),
+                VisualReferenceWidthMm = p1WidthMm,
+                RDisplayMinMm = Experiment1StaircaseDefaults.WMatchedRDisplayMinMm(p1WidthMm),
+                RDisplaySemicircleMm = Experiment1StaircaseDefaults.WMatchedRDisplaySemicircleMm(p1WidthMm),
+                RDisplayMaxMm = Experiment1StaircaseDefaults.WMatchedRDisplayMaxMm(p1WidthMm),
+                GuideRangeMm = Experiment1StaircaseDefaults.WMatchedGuideRangeMm(p1WidthMm),
+                GuideHalfRangeMm = Experiment1StaircaseDefaults.WMatchedGuideHalfRangeMm(p1WidthMm),
+                GuideSpeedMmPerSec = Experiment1StaircaseDefaults.WMatchedGuideSpeedMmPerSec,
+                GuideRoundTrips = Experiment1StaircaseDefaults.WMatchedGuideRoundTrips,
+                HapticFocusSec = Experiment1StaircaseDefaults.WMatchedHapticFocusSec(p1WidthMm),
+                EndpointPauseSec = Experiment1StaircaseDefaults.WMatchedEndpointPauseSec,
+                VisualHapticCheck = true,
             },
             new PracticeSpec
             {
                 PracticeIndex = 2,
-                InstructionText = "The width of the tactile bump may change, and the curvature shown on the screen may also change.\n\nPlease do not focus on the width. Focus only on the curvature when you answer.\n\nPress [S] to start.",
-                Condition = new Experiment1Condition(-202, Experiment1Method.Position, 20.0f, Mathf.PI * 0.5f, Experiment1StartType.LowStart),
-                VisualX = 1.0f,
+                InstructionText = "In the actual trials, the visual image of the bump will not be shown while you feel the stimulus.\n\n"
+                    + "Instead, a movement guide will help you move your finger at a consistent speed.\n\n"
+                    + "When you are ready, press [S].",
+                Condition = new Experiment1Condition(-202, Experiment1Method.Position, p2WidthMm, theta85Rad, Experiment1StartType.HighStart),
+                VisualX = PracticeXFromDisplayRadiusMm(80.0f, p2WidthMm),
+                VisualReferenceWidthMm = p2WidthMm,
+                RDisplayMinMm = Experiment1StaircaseDefaults.WMatchedRDisplayMinMm(p2WidthMm),
+                RDisplaySemicircleMm = Experiment1StaircaseDefaults.WMatchedRDisplaySemicircleMm(p2WidthMm),
+                RDisplayMaxMm = Experiment1StaircaseDefaults.WMatchedRDisplayMaxMm(p2WidthMm),
+                GuideRangeMm = Experiment1StaircaseDefaults.WMatchedGuideRangeMm(p2WidthMm),
+                GuideHalfRangeMm = Experiment1StaircaseDefaults.WMatchedGuideHalfRangeMm(p2WidthMm),
+                GuideSpeedMmPerSec = Experiment1StaircaseDefaults.WMatchedGuideSpeedMmPerSec,
+                GuideRoundTrips = Experiment1StaircaseDefaults.WMatchedGuideRoundTrips,
+                HapticFocusSec = Experiment1StaircaseDefaults.WMatchedHapticFocusSec(p2WidthMm),
+                EndpointPauseSec = Experiment1StaircaseDefaults.WMatchedEndpointPauseSec,
+                UsesGuideFlow = true,
             },
             new PracticeSpec
             {
                 PracticeIndex = 3,
-                InstructionText = "Different types of tactile bumps may appear, and some screen curvatures may be difficult to judge.\n\nPlease do not spend too long deciding. Choose the answer that feels closer.\n\nPress [S] to start.",
-                Condition = new Experiment1Condition(-203, Experiment1Method.Strength, 20.0f, Mathf.PI * 0.5f, Experiment1StartType.HighStart),
-                VisualX = practice3X,
+                InstructionText = "Some trials will use a shorter tactile width.\n\n"
+                    + "When you are ready, press [S].",
+                Condition = new Experiment1Condition(-203, Experiment1Method.Position, p3WidthMm, theta85Rad, Experiment1StartType.HighStart),
+                VisualX = PracticeXFromDisplayRadiusMm(8.0f, p3WidthMm),
+                VisualReferenceWidthMm = p3WidthMm,
+                RDisplayMinMm = Experiment1StaircaseDefaults.WMatchedRDisplayMinMm(p3WidthMm),
+                RDisplaySemicircleMm = Experiment1StaircaseDefaults.WMatchedRDisplaySemicircleMm(p3WidthMm),
+                RDisplayMaxMm = Experiment1StaircaseDefaults.WMatchedRDisplayMaxMm(p3WidthMm),
+                GuideRangeMm = Experiment1StaircaseDefaults.WMatchedGuideRangeMm(p3WidthMm),
+                GuideHalfRangeMm = Experiment1StaircaseDefaults.WMatchedGuideHalfRangeMm(p3WidthMm),
+                GuideSpeedMmPerSec = Experiment1StaircaseDefaults.WMatchedGuideSpeedMmPerSec,
+                GuideRoundTrips = Experiment1StaircaseDefaults.WMatchedGuideRoundTrips,
+                HapticFocusSec = Experiment1StaircaseDefaults.WMatchedHapticFocusSec(p3WidthMm),
+                EndpointPauseSec = Experiment1StaircaseDefaults.WMatchedEndpointPauseSec,
+                UsesGuideFlow = true,
             },
         };
+    }
+
+    private static float PracticeXFromDisplayRadiusMm(float displayRadiusMm, float stimulusWidthMm)
+    {
+        return Experiment1StaircaseTrack.XFromRDisplayMm(
+            displayRadiusMm,
+            Experiment1StaircaseDefaults.WMatchedRDisplayMinMm(stimulusWidthMm),
+            Experiment1StaircaseDefaults.WMatchedRDisplayMaxMm(stimulusWidthMm));
     }
 
     private void EnterParticipantRegistration()
@@ -412,13 +598,35 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         _selectedResponse = Experiment1StaircaseResponse.None;
         _selectedResponseCode = string.Empty;
         _selectedResponseKey = string.Empty;
-        ApplyPracticePresentation(true);
-        autdController?.SetStimulusActive(false);
-        _latestStatus = $"Practice {_activePractice.PracticeIndex} instruction";
+        ApplyPracticePresentation(false);
+        autdController?.SetStimulusActive(_activePractice.VisualHapticCheck);
+        _latestStatus = _activePractice.VisualHapticCheck
+            ? $"Practice {_activePractice.PracticeIndex} visual-haptic check"
+            : $"Practice {_activePractice.PracticeIndex} ready";
         SetState(Experiment1StaircaseTrialState.PracticeInstruction);
     }
 
     private void StartPracticeStimulus()
+    {
+        if (_activePractice == null)
+        {
+            EnterPracticeInstruction(_currentPracticeIndex);
+            return;
+        }
+
+        if (_activePractice.UsesGuideFlow && enablePositionGuideFlow)
+        {
+            ApplyPracticePresentation(false);
+            _trialStartRealtime = Time.realtimeSinceStartup;
+            _trialStartTime = string.Empty;
+            BeginCountdownState();
+            return;
+        }
+
+        BeginPracticeResponseState();
+    }
+
+    private void BeginPracticeResponseState()
     {
         if (_activePractice == null)
         {
@@ -432,7 +640,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         _selectedResponseCode = string.Empty;
         _selectedResponseKey = string.Empty;
         autdController?.SetStimulusActive(true);
-        _latestStatus = $"Practice {_activePractice.PracticeIndex} stimulus";
+        _latestStatus = $"Practice {_activePractice.PracticeIndex} response";
         SetState(Experiment1StaircaseTrialState.PracticeStimulus);
     }
 
@@ -456,6 +664,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
     {
         autdController?.SetStimulusActive(false);
         referenceCurve?.SetVisible(false);
+        SetProjectedWidthMarker(false, 0.0f);
 
         var nextPracticeIndex = _currentPracticeIndex + 1;
         if (_practiceSpecs != null && nextPracticeIndex < _practiceSpecs.Length)
@@ -471,6 +680,23 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         SetState(Experiment1StaircaseTrialState.PracticeFinished);
     }
 
+    private bool CanRepeatActivePractice()
+    {
+        return _activePractice != null && _activePractice.PracticeIndex >= 2;
+    }
+
+    private void RepeatActivePractice()
+    {
+        autdController?.SetStimulusActive(false);
+        referenceCurve?.SetVisible(false);
+        SetProjectedWidthMarker(false, 0.0f);
+        _selectedResponse = Experiment1StaircaseResponse.None;
+        _selectedResponseCode = string.Empty;
+        _selectedResponseKey = string.Empty;
+        _latestStatus = $"Practice {_activePractice.PracticeIndex} repeated";
+        EnterPracticeInstruction(_currentPracticeIndex);
+    }
+
     private void ApplyPracticePresentation(bool referenceVisible)
     {
         if (_activePractice == null)
@@ -481,9 +707,25 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         manager?.ApplyCondition(_activePractice.Condition);
         if (referenceCurve != null)
         {
-            referenceCurve.SetNormalizedLogRadiusX(_activePractice.VisualX);
+            ApplyPracticeReferenceCurveProfileAndRadius(_activePractice);
             referenceCurve.SetVisible(referenceVisible);
+            SetProjectedWidthMarker(false, 0.0f);
         }
+    }
+
+    private void ApplyPracticeReferenceCurveProfileAndRadius(PracticeSpec practice)
+    {
+        if (referenceCurve == null || practice == null)
+        {
+            return;
+        }
+
+        referenceCurve.SetNormalizedLogRadiusXForDisplayProfile(
+            practice.VisualX,
+            practice.RDisplayMinMm,
+            practice.RDisplaySemicircleMm,
+            practice.RDisplayMaxMm,
+            practice.VisualReferenceWidthMm);
     }
 
     private void EnterHeadphoneInstruction()
@@ -495,6 +737,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         _selectedResponseKey = string.Empty;
         autdController?.SetStimulusActive(false);
         referenceCurve?.SetVisible(false);
+        SetProjectedWidthMarker(false, 0.0f);
         _latestStatus = "Headphone instruction";
         SetState(Experiment1StaircaseTrialState.HeadphoneInstruction);
     }
@@ -503,6 +746,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
     {
         autdController?.SetStimulusActive(false);
         referenceCurve?.SetVisible(false);
+        SetProjectedWidthMarker(false, 0.0f);
         _latestStatus = "Main experiment instruction";
         SetState(Experiment1StaircaseTrialState.MainExperimentInstruction);
     }
@@ -572,7 +816,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
 
         if (ShouldReuseRestoredActiveTrack())
         {
-            ApplyActiveTrackPresentation(true);
+            ApplyActiveTrackPresentation(!enablePositionGuideFlow);
             _latestStatus = "Resume confirmed";
             SetState(Experiment1StaircaseTrialState.TrialReady);
             WriteResumeSnapshot("ResumeConfirmed", Experiment1StaircaseTrialState.TrialReady);
@@ -591,6 +835,9 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         }
 
         return _restoredSnapshotState == Experiment1StaircaseTrialState.TrialReady ||
+               _restoredSnapshotState == Experiment1StaircaseTrialState.Countdown ||
+               _restoredSnapshotState == Experiment1StaircaseTrialState.MovementGuide ||
+               _restoredSnapshotState == Experiment1StaircaseTrialState.HapticFocus ||
                _restoredSnapshotState == Experiment1StaircaseTrialState.StimulusActive ||
                _restoredSnapshotState == Experiment1StaircaseTrialState.Aborted;
     }
@@ -699,7 +946,8 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             return false;
         }
 
-        if (snapshot.SchemaVersion != 2)
+        var expectedSchemaVersion = ExpectedResumeSchemaVersion();
+        if (snapshot.SchemaVersion != expectedSchemaVersion)
         {
             error = $"Resume failed: unsupported schemaVersion={snapshot.SchemaVersion}.";
             return false;
@@ -711,21 +959,42 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             return false;
         }
 
-        if (!string.Equals(snapshot.StaircaseProfileVersion, Experiment1StaircaseDefaults.StaircaseProfileVersion, StringComparison.Ordinal))
+        if (!string.Equals(snapshot.StaircaseProfileVersion, ExpectedStaircaseProfileVersion(), StringComparison.Ordinal))
         {
             error = $"Resume failed: staircaseProfileVersion mismatch. snapshot={snapshot.StaircaseProfileVersion}.";
             return false;
         }
 
-        if (!string.Equals(snapshot.VisualRangeProfile, Experiment1StaircaseDefaults.VisualRangeProfile, StringComparison.Ordinal))
+        if (!string.Equals(snapshot.VisualRangeProfile, ExpectedVisualRangeProfile(), StringComparison.Ordinal))
         {
             error = $"Resume failed: visualRangeProfile mismatch. snapshot={snapshot.VisualRangeProfile}.";
             return false;
         }
 
-        if (!Approximately(snapshot.RDisplayMinMm, Experiment1StaircaseDefaults.DisplayRadiusMinMm) ||
-            !Approximately(snapshot.RDisplayMaxMm, Experiment1StaircaseDefaults.DisplayRadiusMaxMm) ||
-            !Approximately(snapshot.LowStartRDisplayMm, Experiment1StaircaseDefaults.LowStartRDisplayMm))
+        if (!string.Equals(snapshot.MethodProfile, ExpectedMethodProfile(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.StepSchedule, ExpectedStepScheduleProfile(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.VisualReferenceWidthMode, ExpectedVisualReferenceWidthMode(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.RRangeMode, ExpectedRRangeMode(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.RMinRule, ExpectedRMinRule(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.RSemicircleRule, ExpectedRSemicircleRule(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.RMaxByW, ExpectedRMaxByW(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.LowStartRule, ExpectedLowStartRule(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.GuideRangeMode, ExpectedGuideRangeMode(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.GuideRangeByW, ExpectedGuideRangeByW(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.GuideHalfRangeByW, ExpectedGuideHalfRangeByW(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.HapticFocusProfile, ExpectedHapticFocusProfile(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.HapticFocusSecByW, ExpectedHapticFocusSecByW(), StringComparison.Ordinal))
+        {
+            error = "Resume failed: profile metadata mismatch.";
+            return false;
+        }
+
+        if (!UsesWidthDependentVisualRangeProfile() &&
+            (!Approximately(snapshot.RDisplayMinMm, Experiment1StaircaseDefaults.DisplayRadiusMinMm) ||
+             !Approximately(snapshot.RDisplaySemicircleMm, Experiment1StaircaseDefaults.DisplayRadiusSemicircleMm) ||
+             !Approximately(snapshot.RDisplayMaxMm, Experiment1StaircaseDefaults.DisplayRadiusMaxMm) ||
+             !Approximately(snapshot.HighStartRDisplayMm, Experiment1StaircaseDefaults.HighStartRDisplayMm) ||
+             !Approximately(snapshot.LowStartRDisplayMm, Experiment1StaircaseDefaults.LowStartRDisplayMm)))
         {
             error = "Resume failed: visual display range mismatch.";
             return false;
@@ -771,9 +1040,9 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             return false;
         }
 
-        if (snapshot.Tracks == null || snapshot.Tracks.Count != 36)
+        if (snapshot.Tracks == null || snapshot.Tracks.Count != Experiment1StaircaseDefaults.TrackCount)
         {
-            error = $"Resume failed: tracks count must be 36. path={resolvedPath}";
+            error = $"Resume failed: tracks count must be {Experiment1StaircaseDefaults.TrackCount}. path={resolvedPath}";
             return false;
         }
 
@@ -788,11 +1057,9 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
                 return false;
             }
 
-            if (!Approximately(trackSnapshot.RDisplayMinMm, Experiment1StaircaseDefaults.DisplayRadiusMinMm) ||
-                !Approximately(trackSnapshot.RDisplayMaxMm, Experiment1StaircaseDefaults.DisplayRadiusMaxMm) ||
-                !Approximately(trackSnapshot.LowStartRDisplayMm, Experiment1StaircaseDefaults.LowStartRDisplayMm))
+            if (!ValidateTrackProfileSnapshot(trackSnapshot, out var trackProfileError))
             {
-                error = $"Resume failed: track visual display range mismatch. trackId={trackId}.";
+                error = $"Resume failed: {trackProfileError} trackId={trackId}.";
                 return false;
             }
         }
@@ -810,6 +1077,264 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         }
 
         return true;
+    }
+
+    private bool ValidateTrackProfileSnapshot(
+        Experiment1StaircaseTrackResumeSnapshot trackSnapshot,
+        out string error)
+    {
+        error = string.Empty;
+        if (trackSnapshot == null)
+        {
+            error = "track profile snapshot is empty.";
+            return false;
+        }
+
+        var stimulusWidthMm = trackSnapshot.StimulusWidthMm;
+        var expectedVisualWidthMm = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.CanonicalizeStimulusWidthMm(stimulusWidthMm)
+            : Experiment1StaircaseDefaults.VisualReferenceWidthMm;
+        var expectedRMinMm = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedRDisplayMinMm(stimulusWidthMm)
+            : Experiment1StaircaseDefaults.DisplayRadiusMinMm;
+        var expectedRSemicircleMm = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedRDisplaySemicircleMm(stimulusWidthMm)
+            : Experiment1StaircaseDefaults.DisplayRadiusSemicircleMm;
+        var expectedRMaxMm = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedRDisplayMaxMm(stimulusWidthMm)
+            : Experiment1StaircaseDefaults.DisplayRadiusMaxMm;
+        var expectedHighStartMm = expectedRSemicircleMm;
+        var expectedLowStartMm = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedLowStartRDisplayMm(stimulusWidthMm)
+            : Experiment1StaircaseDefaults.LowStartRDisplayMm;
+
+        if (!Approximately(trackSnapshot.VisualReferenceWidthMm, expectedVisualWidthMm) ||
+            !Approximately(trackSnapshot.RDisplayMinMm, expectedRMinMm) ||
+            !Approximately(trackSnapshot.RDisplaySemicircleMm, expectedRSemicircleMm) ||
+            !Approximately(trackSnapshot.RDisplayMaxMm, expectedRMaxMm) ||
+            !Approximately(trackSnapshot.HighStartRDisplayMm, expectedHighStartMm) ||
+            !Approximately(trackSnapshot.LowStartRDisplayMm, expectedLowStartMm))
+        {
+            error = "track visual profile mismatch.";
+            return false;
+        }
+
+        var expectedStepInitial = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedStepInitialX
+            : Experiment1StaircaseDefaults.StepInitialX;
+        var expectedStepAfterFirstReversal = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedStepAfterFirstReversalX
+            : Experiment1StaircaseDefaults.StepAfterFirstReversalX;
+        var expectedStepAfterSecondReversal = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedStepAfterSecondReversalX
+            : Experiment1StaircaseDefaults.StepAfterSecondReversalX;
+        if (!Approximately(trackSnapshot.StepInitial, expectedStepInitial) ||
+            !Approximately(trackSnapshot.StepAfterFirstReversal, expectedStepAfterFirstReversal) ||
+            !Approximately(trackSnapshot.StepAfterSecondReversal, expectedStepAfterSecondReversal))
+        {
+            error = "track step schedule mismatch.";
+            return false;
+        }
+
+        var expectedGuideRangeMm = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedGuideRangeMm(stimulusWidthMm)
+            : guideHalfRangeMm * 2.0f;
+        var expectedGuideHalfRangeMm = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedGuideHalfRangeMm(stimulusWidthMm)
+            : guideHalfRangeMm;
+        var expectedGuideSpeedMmPerSec = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedGuideSpeedMmPerSec
+            : guideSpeedMmPerSec;
+        var expectedGuideRoundTrips = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedGuideRoundTrips
+            : guideRoundTrips;
+        var expectedHapticFocusSec = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedHapticFocusSec(stimulusWidthMm)
+            : hapticFocusSec;
+        var expectedEndpointPauseSec = UsesWidthDependentVisualRangeProfile()
+            ? Experiment1StaircaseDefaults.WMatchedEndpointPauseSec
+            : endpointPauseSec;
+        if (!Approximately(trackSnapshot.GuideRangeMm, expectedGuideRangeMm) ||
+            !Approximately(trackSnapshot.GuideHalfRangeMm, expectedGuideHalfRangeMm) ||
+            !Approximately(trackSnapshot.GuideSpeedMmPerSec, expectedGuideSpeedMmPerSec) ||
+            !Approximately(trackSnapshot.GuideRoundTrips, expectedGuideRoundTrips) ||
+            !Approximately(trackSnapshot.HapticFocusSec, expectedHapticFocusSec) ||
+            !Approximately(trackSnapshot.EndpointPauseSec, expectedEndpointPauseSec))
+        {
+            error = "track guide/focus profile mismatch.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private int ExpectedResumeSchemaVersion()
+    {
+        return Mathf.Max(1, resumeSchemaVersion);
+    }
+
+    private string ExpectedStaircaseProfileVersion()
+    {
+        return ResolveProfileString(staircaseProfileVersionOverride, Experiment1StaircaseDefaults.StaircaseProfileVersion);
+    }
+
+    private string ExpectedVisualRangeProfile()
+    {
+        return ResolveProfileString(visualRangeProfileOverride, Experiment1StaircaseDefaults.VisualRangeProfile);
+    }
+
+    private string ExpectedMethodProfile()
+    {
+        return ResolveProfileString(methodProfile, "PositionOnly");
+    }
+
+    private string ExpectedStepScheduleProfile()
+    {
+        return ResolveProfileString(stepScheduleProfile, "0.32_0.08_0.02");
+    }
+
+    private string ExpectedVisualReferenceWidthMode()
+    {
+        return ResolveProfileString(visualReferenceWidthMode, "Fixed50");
+    }
+
+    private string ExpectedRRangeMode()
+    {
+        return ResolveProfileString(rRangeMode, "Fixed");
+    }
+
+    private string ExpectedRMinRule()
+    {
+        return ResolveProfileString(rMinRule, "Fixed5");
+    }
+
+    private string ExpectedRSemicircleRule()
+    {
+        return ResolveProfileString(rSemicircleRule, "Fixed25");
+    }
+
+    private string ExpectedRMaxByW()
+    {
+        return ResolveProfileString(rMaxByW, string.Empty);
+    }
+
+    private string ExpectedLowStartRule()
+    {
+        return ResolveProfileString(lowStartRule, "Fixed1000");
+    }
+
+    private string ExpectedGuideRangeMode()
+    {
+        return ResolveProfileString(guideRangeMode, "Fixed70");
+    }
+
+    private string ExpectedGuideRangeByW()
+    {
+        return ResolveProfileString(guideRangeByW, string.Empty);
+    }
+
+    private string ExpectedGuideHalfRangeByW()
+    {
+        return ResolveProfileString(guideHalfRangeByW, string.Empty);
+    }
+
+    private string ExpectedHapticFocusProfile()
+    {
+        return ResolveProfileString(hapticFocusProfile, "Fixed");
+    }
+
+    private string ExpectedHapticFocusSecByW()
+    {
+        return ResolveProfileString(hapticFocusSecByW, string.Empty);
+    }
+
+    private bool UsesWidthDependentVisualRangeProfile()
+    {
+        return string.Equals(
+            ExpectedVisualRangeProfile(),
+            "WMatched_RangeByW_LowStartHalfMax",
+            StringComparison.Ordinal);
+    }
+
+    private static string ResolveProfileString(string value, string fallback)
+    {
+        return string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+    }
+
+    private Experiment1StaircaseTrack FirstTrackOrActive()
+    {
+        if (_activeTrack != null)
+        {
+            return _activeTrack;
+        }
+
+        return _tracks.Count > 0 ? _tracks[0] : null;
+    }
+
+    private float ResolveSnapshotReferenceRMinMm()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.RDisplayMinMm : Experiment1StaircaseDefaults.DisplayRadiusMinMm;
+    }
+
+    private float ResolveSnapshotReferenceRSemicircleMm()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.RDisplaySemicircleMm : Experiment1StaircaseDefaults.DisplayRadiusSemicircleMm;
+    }
+
+    private float ResolveSnapshotReferenceRMaxMm()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.RDisplayMaxMm : Experiment1StaircaseDefaults.DisplayRadiusMaxMm;
+    }
+
+    private float ResolveSnapshotReferenceHighStartMm()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.HighStartRDisplayMm : Experiment1StaircaseDefaults.HighStartRDisplayMm;
+    }
+
+    private float ResolveSnapshotReferenceLowStartMm()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.LowStartRDisplayMm : Experiment1StaircaseDefaults.LowStartRDisplayMm;
+    }
+
+    private float ResolveSnapshotGuideRangeMm()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.GuideRangeMm : ResolveActiveGuideRangeMm();
+    }
+
+    private float ResolveSnapshotGuideHalfRangeMm()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.GuideHalfRangeMm : ResolveActiveGuideHalfRangeMm();
+    }
+
+    private float ResolveSnapshotGuideSpeedMmPerSec()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.GuideSpeedMmPerSec : ResolveActiveGuideSpeedMmPerSec();
+    }
+
+    private float ResolveSnapshotGuideRoundTrips()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.GuideRoundTrips : ResolveActiveGuideRoundTrips();
+    }
+
+    private float ResolveSnapshotHapticFocusSec()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.HapticFocusSec : ResolveActiveHapticFocusSec();
+    }
+
+    private float ResolveSnapshotEndpointPauseSec()
+    {
+        var track = FirstTrackOrActive();
+        return track != null ? track.EndpointPauseSec : ResolveActiveEndpointPauseSec();
     }
 
     private string BuildResumeSummaryText(Experiment1StaircaseResumeSnapshot snapshot, string snapshotPath, string previousCsvPath)
@@ -912,7 +1437,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
                 _trialStartRealtime = 0.0f;
                 _trialStartTime = string.Empty;
                 _latestStatus = $"{(status ?? "Trial ready")} Stage {_currentStage}, order {_activeStageOrderIndex}.";
-                ApplyActiveTrackPresentation(true);
+                ApplyActiveTrackPresentation(!enablePositionGuideFlow);
                 SetState(Experiment1StaircaseTrialState.TrialReady);
                 return true;
             }
@@ -933,8 +1458,77 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
 
         if (referenceCurve != null)
         {
-            referenceCurve.SetNormalizedLogRadiusX(_activeTrack.CurrentX);
+            ApplyReferenceCurveProfileAndRadius(_activeTrack);
             referenceCurve.SetVisible(referenceVisible);
+            SetProjectedWidthMarker(false, 0.0f);
+        }
+    }
+
+    private void ApplyReferenceCurveProfileAndRadius(Experiment1StaircaseTrack track)
+    {
+        if (referenceCurve == null || track == null)
+        {
+            return;
+        }
+
+        referenceCurve.SetNormalizedLogRadiusXForDisplayProfile(
+            track.CurrentX,
+            track.RDisplayMinMm,
+            track.RDisplaySemicircleMm,
+            track.RDisplayMaxMm,
+            track.VisualReferenceWidthMm);
+    }
+
+    private void EnsureReferenceCurveMatchesActiveTrack()
+    {
+        if (referenceCurve == null)
+        {
+            return;
+        }
+
+        if (_activeTrack != null)
+        {
+            if (!ReferenceCurveMatchesActiveTrack())
+            {
+                ApplyReferenceCurveProfileAndRadius(_activeTrack);
+            }
+
+            return;
+        }
+
+        if (_activePractice != null && !ReferenceCurveMatchesActivePractice())
+        {
+            ApplyPracticeReferenceCurveProfileAndRadius(_activePractice);
+        }
+    }
+
+    private bool ReferenceCurveMatchesActiveTrack()
+    {
+        return ApproximatelyDisplayMm(referenceCurve.TargetDisplayWidthMm, _activeTrack.VisualReferenceWidthMm) &&
+               ApproximatelyDisplayMm(referenceCurve.RDisplayMinExtendedMm, _activeTrack.RDisplayMinMm) &&
+               ApproximatelyDisplayMm(referenceCurve.RDisplaySemicircleMm, _activeTrack.RDisplaySemicircleMm) &&
+               ApproximatelyDisplayMm(referenceCurve.RDisplayMaxMm, _activeTrack.RDisplayMaxMm) &&
+               ApproximatelyDisplayMm(referenceCurve.CurrentReferenceRadiusDisplayMm, _activeTrack.RDisplayMm);
+    }
+
+    private bool ReferenceCurveMatchesActivePractice()
+    {
+        var practiceRadiusMm = Experiment1StaircaseTrack.RadiusDisplayMmFromX(
+            _activePractice.VisualX,
+            _activePractice.RDisplayMinMm,
+            _activePractice.RDisplayMaxMm);
+        return ApproximatelyDisplayMm(referenceCurve.TargetDisplayWidthMm, _activePractice.VisualReferenceWidthMm) &&
+               ApproximatelyDisplayMm(referenceCurve.RDisplayMinExtendedMm, _activePractice.RDisplayMinMm) &&
+               ApproximatelyDisplayMm(referenceCurve.RDisplaySemicircleMm, _activePractice.RDisplaySemicircleMm) &&
+               ApproximatelyDisplayMm(referenceCurve.RDisplayMaxMm, _activePractice.RDisplayMaxMm) &&
+               ApproximatelyDisplayMm(referenceCurve.CurrentReferenceRadiusDisplayMm, practiceRadiusMm);
+    }
+
+    private void SetProjectedWidthMarker(bool visible, float projectedWidthMm)
+    {
+        if (referenceCurve != null)
+        {
+            referenceCurve.SetProjectedWidthMarker(visible, projectedWidthMm);
         }
     }
 
@@ -946,43 +1540,505 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             return;
         }
 
-        ApplyActiveTrackPresentation(true);
-        referenceCurve?.BeginResponse();
+        ApplyActiveTrackPresentation(!enablePositionGuideFlow);
         _selectedResponse = Experiment1StaircaseResponse.None;
+        _selectedResponseCode = string.Empty;
+        _selectedResponseKey = string.Empty;
         _trialStartRealtime = Time.realtimeSinceStartup;
         _trialStartTime = TimestampForCsv();
+
+        if (enablePositionGuideFlow)
+        {
+            autdController?.SetStimulusActive(false);
+            BeginCountdownState();
+            return;
+        }
+
         autdController?.SetStimulusActive(true);
+        referenceCurve?.BeginResponse();
         _latestStatus = "Stimulus active";
         SetState(Experiment1StaircaseTrialState.StimulusActive);
+    }
+
+    private void BeginCountdownState()
+    {
+        autdController?.SetStimulusActive(false);
+        referenceCurve?.SetVisible(false);
+        SetProjectedWidthMarker(false, 0.0f);
+        ResetMovementGuideMotion();
+        _countdownStartRealtime = Time.realtimeSinceStartup;
+        _latestStatus = "Countdown";
+        SetState(Experiment1StaircaseTrialState.Countdown);
+
+        if (countdownSec <= 0.0001f)
+        {
+            BeginMovementGuideState();
+        }
+    }
+
+    private void UpdateCountdownState()
+    {
+        if (Time.realtimeSinceStartup - _countdownStartRealtime >= countdownSec)
+        {
+            BeginMovementGuideState();
+        }
+    }
+
+    private void BeginMovementGuideState()
+    {
+        autdController?.SetStimulusActive(false);
+        referenceCurve?.SetVisible(false);
+        SetProjectedWidthMarker(false, 0.0f);
+        ResetMovementGuideMotion();
+        _guideMotionState = PositionGuideMotionState.MovingRight;
+        _guideLastUpdateRealtime = Time.realtimeSinceStartup;
+        _latestStatus = "Movement guide";
+        SetState(Experiment1StaircaseTrialState.MovementGuide);
+    }
+
+    private void UpdateMovementGuideState()
+    {
+        var now = Time.realtimeSinceStartup;
+        var deltaTime = _guideLastUpdateRealtime > 0.0f
+            ? Mathf.Max(0.0f, now - _guideLastUpdateRealtime)
+            : Time.deltaTime;
+        _guideLastUpdateRealtime = now;
+
+        UpdateGuideMotion(deltaTime);
+        if (_guideMotionState == PositionGuideMotionState.Complete)
+        {
+            BeginHapticFocusState();
+        }
+    }
+
+    private void BeginHapticFocusState()
+    {
+        autdController?.SetStimulusActive(true);
+        referenceCurve?.SetVisible(false);
+        SetProjectedWidthMarker(false, 0.0f);
+        var focusDurationSec = ResolveHapticFocusDurationSec();
+        _hapticFocusUntilRealtime = Time.realtimeSinceStartup + focusDurationSec;
+        _latestStatus = "Haptic focus";
+        SetState(Experiment1StaircaseTrialState.HapticFocus);
+
+        if (focusDurationSec <= 0.0001f)
+        {
+            if (_activePractice != null)
+            {
+                BeginPracticeResponseState();
+                return;
+            }
+
+            BeginResponseState();
+        }
+    }
+
+    private void UpdateHapticFocusState()
+    {
+        if (Time.realtimeSinceStartup >= _hapticFocusUntilRealtime)
+        {
+            if (_activePractice != null)
+            {
+                BeginPracticeResponseState();
+                return;
+            }
+
+            BeginResponseState();
+        }
+    }
+
+    private void BeginResponseState()
+    {
+        SetProjectedWidthMarker(false, 0.0f);
+        ApplyActiveTrackPresentation(true);
+        referenceCurve?.BeginResponse();
+        autdController?.SetStimulusActive(true);
+        _selectedResponse = Experiment1StaircaseResponse.None;
+        _selectedResponseCode = string.Empty;
+        _selectedResponseKey = string.Empty;
+        _latestStatus = "Response";
+        SetState(Experiment1StaircaseTrialState.StimulusActive);
+    }
+
+    private void ResetMovementGuideMotion()
+    {
+        var halfRangeMm = ResolveActiveGuideHalfRangeMm();
+        _guideTargetOffsetMm = halfRangeMm > 0.0001f ? -halfRangeMm : 0.0f;
+        _endpointPauseTimer = 0.0f;
+        _completedGuideCycles = 0;
+        _completedGuideHalfTrips = 0;
+        _guideMotionState = PositionGuideMotionState.Idle;
+        _guideLastUpdateRealtime = 0.0f;
+    }
+
+    private void UpdateGuideMotion(float deltaTime)
+    {
+        var speedMmPerSec = ResolveActiveGuideSpeedMmPerSec();
+        var halfRangeMm = ResolveActiveGuideHalfRangeMm();
+        if (speedMmPerSec <= 0.0001f || halfRangeMm <= 0.0001f)
+        {
+            _guideTargetOffsetMm = 0.0f;
+            _guideMotionState = PositionGuideMotionState.Complete;
+            return;
+        }
+
+        switch (_guideMotionState)
+        {
+            case PositionGuideMotionState.MovingRight:
+                MoveGuideRight(deltaTime);
+                break;
+            case PositionGuideMotionState.PauseAtRight:
+                UpdateEndpointPause(deltaTime, ResolveStateAfterEndpointPause(PositionGuideMotionState.PauseAtRight));
+                break;
+            case PositionGuideMotionState.MovingLeft:
+                MoveGuideLeft(deltaTime);
+                break;
+            case PositionGuideMotionState.PauseAtLeft:
+                UpdateEndpointPause(deltaTime, ResolveStateAfterEndpointPause(PositionGuideMotionState.PauseAtLeft));
+                break;
+            case PositionGuideMotionState.Idle:
+                _guideMotionState = PositionGuideMotionState.MovingRight;
+                break;
+        }
+    }
+
+    private void MoveGuideRight(float deltaTime)
+    {
+        var halfRangeMm = ResolveActiveGuideHalfRangeMm();
+        _guideTargetOffsetMm += ResolveActiveGuideSpeedMmPerSec() * Mathf.Max(0.0f, deltaTime);
+        if (_guideTargetOffsetMm < halfRangeMm)
+        {
+            return;
+        }
+
+        _guideTargetOffsetMm = halfRangeMm;
+        _completedGuideHalfTrips++;
+        BeginEndpointPause(PositionGuideMotionState.PauseAtRight);
+    }
+
+    private void MoveGuideLeft(float deltaTime)
+    {
+        var halfRangeMm = ResolveActiveGuideHalfRangeMm();
+        _guideTargetOffsetMm -= ResolveActiveGuideSpeedMmPerSec() * Mathf.Max(0.0f, deltaTime);
+        if (_guideTargetOffsetMm > -halfRangeMm)
+        {
+            return;
+        }
+
+        _guideTargetOffsetMm = -halfRangeMm;
+        _completedGuideCycles++;
+        _completedGuideHalfTrips++;
+        BeginEndpointPause(PositionGuideMotionState.PauseAtLeft);
+    }
+
+    private void BeginEndpointPause(PositionGuideMotionState pauseState)
+    {
+        _endpointPauseTimer = ResolveActiveEndpointPauseSec();
+        _guideMotionState = pauseState;
+        if (_endpointPauseTimer <= 0.0001f)
+        {
+            _guideMotionState = ResolveStateAfterEndpointPause(pauseState);
+        }
+    }
+
+    private PositionGuideMotionState ResolveStateAfterEndpointPause(PositionGuideMotionState pauseState)
+    {
+        if (HasCompletedTargetGuideMotion())
+        {
+            return PositionGuideMotionState.Complete;
+        }
+
+        return pauseState == PositionGuideMotionState.PauseAtRight
+            ? PositionGuideMotionState.MovingLeft
+            : PositionGuideMotionState.MovingRight;
+    }
+
+    private bool HasCompletedTargetGuideMotion()
+    {
+        return _completedGuideHalfTrips >= ResolveTargetGuideHalfTrips();
+    }
+
+    private int ResolveTargetGuideHalfTrips()
+    {
+        return Mathf.Max(1, Mathf.RoundToInt(ResolveActiveGuideRoundTrips() * 2.0f));
+    }
+
+    private void UpdateEndpointPause(float deltaTime, PositionGuideMotionState nextState)
+    {
+        _endpointPauseTimer -= Mathf.Max(0.0f, deltaTime);
+        if (_endpointPauseTimer <= 0.0f)
+        {
+            _endpointPauseTimer = 0.0f;
+            _guideMotionState = nextState;
+        }
+    }
+
+    private float ResolveHapticFocusDurationSec()
+    {
+        return ResolveActiveHapticFocusSec();
+    }
+
+    private int ResolveGuideCyclesForLegacyColumns()
+    {
+        return Mathf.Max(1, Mathf.CeilToInt(ResolveActiveGuideRoundTrips()));
+    }
+
+    private float ResolveActiveGuideRangeMm()
+    {
+        if (_activeTrack != null)
+        {
+            return Mathf.Max(0.0f, _activeTrack.GuideRangeMm);
+        }
+
+        if (_activePractice != null)
+        {
+            return Mathf.Max(0.0f, _activePractice.GuideRangeMm);
+        }
+
+        return Mathf.Max(0.0f, guideHalfRangeMm * 2.0f);
+    }
+
+    private float ResolveActiveGuideHalfRangeMm()
+    {
+        if (_activeTrack != null)
+        {
+            return Mathf.Max(0.0f, _activeTrack.GuideHalfRangeMm);
+        }
+
+        if (_activePractice != null)
+        {
+            return Mathf.Max(0.0f, _activePractice.GuideHalfRangeMm);
+        }
+
+        return Mathf.Max(0.0f, guideHalfRangeMm);
+    }
+
+    private float ResolveActiveGuideSpeedMmPerSec()
+    {
+        if (_activeTrack != null)
+        {
+            return Mathf.Max(0.0f, _activeTrack.GuideSpeedMmPerSec);
+        }
+
+        if (_activePractice != null)
+        {
+            return Mathf.Max(0.0f, _activePractice.GuideSpeedMmPerSec);
+        }
+
+        return Mathf.Max(0.0f, guideSpeedMmPerSec);
+    }
+
+    private float ResolveActiveGuideRoundTrips()
+    {
+        if (_activeTrack != null)
+        {
+            return Mathf.Max(0.5f, _activeTrack.GuideRoundTrips);
+        }
+
+        if (_activePractice != null)
+        {
+            return Mathf.Max(0.5f, _activePractice.GuideRoundTrips);
+        }
+
+        return Mathf.Max(0.5f, guideRoundTrips);
+    }
+
+    private float ResolveActiveHapticFocusSec()
+    {
+        if (_activeTrack != null)
+        {
+            return Mathf.Max(0.0f, _activeTrack.HapticFocusSec);
+        }
+
+        if (_activePractice != null)
+        {
+            return Mathf.Max(0.0f, _activePractice.HapticFocusSec);
+        }
+
+        return Mathf.Max(0.0f, hapticFocusSec);
+    }
+
+    private float ResolveActiveEndpointPauseSec()
+    {
+        if (_activeTrack != null)
+        {
+            return Mathf.Max(0.0f, _activeTrack.EndpointPauseSec);
+        }
+
+        if (_activePractice != null)
+        {
+            return Mathf.Max(0.0f, _activePractice.EndpointPauseSec);
+        }
+
+        return Mathf.Max(0.0f, endpointPauseSec);
+    }
+
+    private static float MovementGuideDurationSecForProfile(
+        float guideHalfRangeMmValue,
+        float guideSpeedMmPerSecValue,
+        float guideRoundTripsValue,
+        float endpointPauseSecValue)
+    {
+        var speed = Mathf.Max(0.0f, guideSpeedMmPerSecValue);
+        var halfRange = Mathf.Max(0.0f, guideHalfRangeMmValue);
+        if (speed <= 0.0001f || halfRange <= 0.0001f)
+        {
+            return 0.0f;
+        }
+
+        var halfTrips = Mathf.Max(1, Mathf.RoundToInt(Mathf.Max(0.5f, guideRoundTripsValue) * 2.0f));
+        var oneHalfTripDistanceMm = halfRange * 2.0f;
+        return halfTrips * (oneHalfTripDistanceMm / speed + Mathf.Max(0.0f, endpointPauseSecValue));
+    }
+
+    private float ResolveActiveMovementGuideDurationSec()
+    {
+        return MovementGuideDurationSecForProfile(
+            ResolveActiveGuideHalfRangeMm(),
+            ResolveActiveGuideSpeedMmPerSec(),
+            ResolveActiveGuideRoundTrips(),
+            ResolveActiveEndpointPauseSec());
+    }
+
+    private void DrawCountdownOverlay()
+    {
+        Experiment1TuningGuiDraw.Rect(new Rect(0.0f, 0.0f, Screen.width, Screen.height), guideBackgroundColor);
+
+        var elapsed = Mathf.Max(0.0f, Time.realtimeSinceStartup - _countdownStartRealtime);
+        var remaining = Mathf.Max(0.0f, countdownSec - elapsed);
+        var pxPerMm = guideDisplayCalibration != null ? guideDisplayCalibration.PxPerMm : 1.0f;
+        var guideOrigin = new Vector2(Screen.width * 0.5f, Screen.height * guideCenterYNormalized);
+        var leftGuideX = guideOrigin.x - ResolveActiveGuideHalfRangeMm() * pxPerMm;
+
+        DrawGuideBar(guideOrigin, pxPerMm);
+        DrawVirtualFinger(guideOrigin, pxPerMm);
+        DrawGuideCircle(leftGuideX, guideOrigin.y, pxPerMm);
+
+        var center = new Vector2(Screen.width * 0.5f, Screen.height * 0.42f);
+        var ringRadius = Mathf.Max(72.0f, Screen.height * 0.08f);
+        var progress = countdownSec <= 0.0001f ? 1.0f : Mathf.Clamp01(elapsed / countdownSec);
+
+        if (showCountdownRing)
+        {
+            Experiment1TuningGuiDraw.Circle(center, ringRadius, new Color(0.15f, 0.15f, 0.15f, 0.22f), 7.0f, 128);
+            Experiment1TuningGuiDraw.Arc(center, ringRadius, -90.0f, -90.0f + 360.0f * progress, guideColor, 7.0f, 128);
+        }
+
+        var number = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(0.001f, remaining)), 1, Mathf.Max(1, Mathf.CeilToInt(countdownSec)));
+        var style = Experiment1TuningGuiDraw.MakeLabelStyle(96, guideTextColor, FontStyle.Bold);
+        style.alignment = TextAnchor.MiddleCenter;
+        GUI.Label(new Rect(center.x - 140.0f, center.y - 80.0f, 280.0f, 160.0f), number.ToString(CultureInfo.InvariantCulture), style);
+    }
+
+    private void DrawMovementGuideOverlay()
+    {
+        Experiment1TuningGuiDraw.Rect(new Rect(0.0f, 0.0f, Screen.width, Screen.height), guideBackgroundColor);
+
+        var pxPerMm = guideDisplayCalibration != null ? guideDisplayCalibration.PxPerMm : 1.0f;
+        var origin = new Vector2(Screen.width * 0.5f, Screen.height * guideCenterYNormalized);
+        var guideX = origin.x + _guideTargetOffsetMm * pxPerMm;
+
+        DrawGuideBar(origin, pxPerMm);
+        DrawVirtualFinger(origin, pxPerMm);
+        DrawGuideCircle(guideX, origin.y, pxPerMm);
+    }
+
+    private void DrawHapticFocusGuideOverlay()
+    {
+        var pxPerMm = guideDisplayCalibration != null ? guideDisplayCalibration.PxPerMm : 1.0f;
+        var origin = new Vector2(Screen.width * 0.5f, Screen.height * guideCenterYNormalized);
+
+        DrawGuideBar(origin, pxPerMm);
+        DrawVirtualFinger(origin, pxPerMm);
+    }
+
+    private void DrawGuideBar(Vector2 origin, float pxPerMm)
+    {
+        var halfRangePx = ResolveActiveGuideHalfRangeMm() * pxPerMm;
+        var left = new Vector2(origin.x - halfRangePx, origin.y);
+        var right = new Vector2(origin.x + halfRangePx, origin.y);
+        var tickHeight = Mathf.Max(24.0f, guideCircleRadiusMm * pxPerMm * 4.0f);
+
+        Experiment1TuningGuiDraw.Line(left, right, guideBarColor, 4.0f);
+        DrawGuideTick(left.x, origin.y, tickHeight, guideBarColor, 3.0f);
+        DrawGuideTick(right.x, origin.y, tickHeight, guideBarColor, 3.0f);
+    }
+
+    private void DrawVirtualFinger(Vector2 origin, float pxPerMm)
+    {
+        if (!showVirtualFingerDuringGuide)
+        {
+            return;
+        }
+
+        var fingerSample = SampleFingerGuide(origin.x);
+        var fingerRadiusM = manager != null ? manager.FingerRadius : guideFingerRadiusM;
+        var fingerRadiusPx = Mathf.Max(4.0f, fingerRadiusM * 1000.0f * pxPerMm);
+        Experiment1TuningGuiDraw.FilledCircle(
+            new Vector2(fingerSample.FingerScreenX, origin.y),
+            fingerRadiusPx,
+            virtualFingerColor);
+    }
+
+    private void DrawGuideCircle(float x, float y, float pxPerMm)
+    {
+        var guideRadiusPx = Mathf.Max(3.0f, guideCircleRadiusMm * pxPerMm);
+        Experiment1TuningGuiDraw.FilledCircle(new Vector2(x, y), guideRadiusPx, guideColor);
+    }
+
+    private void DrawGuideTick(float x, float y, float heightPx, Color color, float thicknessPx)
+    {
+        Experiment1TuningGuiDraw.Line(
+            new Vector2(x, y - heightPx * 0.5f),
+            new Vector2(x, y + heightPx * 0.5f),
+            color,
+            thicknessPx);
+    }
+
+    private FingerGuideSample SampleFingerGuide(float originX)
+    {
+        var screenWidth = Mathf.Max(1.0f, Screen.width);
+        var rawNormalizedX = Input.mousePosition.x / screenWidth;
+        var rawFingerXM = (rawNormalizedX - 0.5f) * touchFrameWidthM;
+        var gap = manager != null ? manager.Gap : guideGapM;
+        var calibratedFingerXM = rawFingerXM + gap;
+
+        return new FingerGuideSample
+        {
+            CalibratedFingerXM = calibratedFingerXM,
+            FingerScreenX = originX + (guideDisplayCalibration != null
+                ? guideDisplayCalibration.MToPx(calibratedFingerXM)
+                : calibratedFingerXM * 1000.0f)
+        };
     }
 
     private void HandleResponseSelectionInput()
     {
         if (Input.GetKeyDown(KeyCode.Keypad4))
         {
-            SetSelectedResponse(Experiment1StaircaseResponse.VisualFlatterThanTactile, "Keypad4");
+            SetSelectedResponse(Experiment1StaircaseResponse.FeltFlatterThanScreen, "Keypad4");
         }
         else if (Input.GetKeyDown(KeyCode.Keypad7))
         {
-            SetSelectedResponse(Experiment1StaircaseResponse.VisualMoreCurvedThanTactile, "Keypad7");
+            SetSelectedResponse(Experiment1StaircaseResponse.FeltMoreCurvedThanScreen, "Keypad7");
         }
         else if (Input.GetKeyDown(KeyCode.F))
         {
-            SetSelectedResponse(Experiment1StaircaseResponse.VisualFlatterThanTactile, "F");
+            SetSelectedResponse(Experiment1StaircaseResponse.FeltFlatterThanScreen, "F");
         }
         else if (Input.GetKeyDown(KeyCode.C))
         {
-            SetSelectedResponse(Experiment1StaircaseResponse.VisualMoreCurvedThanTactile, "C");
+            SetSelectedResponse(Experiment1StaircaseResponse.FeltMoreCurvedThanScreen, "C");
         }
         else if (allowLegacyNumericResponseKeysForDebug &&
                  (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)))
         {
-            SetSelectedResponse(Experiment1StaircaseResponse.VisualFlatterThanTactile, "Legacy1");
+            SetSelectedResponse(Experiment1StaircaseResponse.FeltFlatterThanScreen, "Legacy1");
         }
         else if (allowLegacyNumericResponseKeysForDebug &&
                  (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)))
         {
-            SetSelectedResponse(Experiment1StaircaseResponse.VisualMoreCurvedThanTactile, "Legacy2");
+            SetSelectedResponse(Experiment1StaircaseResponse.FeltMoreCurvedThanScreen, "Legacy2");
         }
     }
 
@@ -1045,7 +2101,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         autdController?.SetStimulusActive(false);
         referenceCurve?.SetVisible(false);
 
-        logger?.AppendTrial(new Experiment1StaircaseCsvRow
+        var trialRow = ApplyProfileColumns(new Experiment1StaircaseCsvRow
         {
             RowType = "Trial",
             ParticipantId = participantId,
@@ -1100,7 +2156,8 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             EffectiveLmFrequencyHz = autdController != null ? autdController.EffectiveLmFrequencyHz : 0.0f,
             QueuedFocusSends = autdController != null ? autdController.QueuedFocusSends : 0,
             FaultedFocusSends = autdController != null ? autdController.FaultedFocusSends : 0,
-        });
+        }, _activeTrack, result.RDisplayBeforeResponseMm);
+        logger?.AppendTrial(trialRow);
         _lastSaveStatus = $"Saved Trial row {_nextGlobalTrialIndex}";
 
         _latestStatus = result.IsReversal
@@ -1157,7 +2214,10 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             return;
         }
 
-        if (_state == Experiment1StaircaseTrialState.StimulusActive)
+        if (_state == Experiment1StaircaseTrialState.Countdown ||
+            _state == Experiment1StaircaseTrialState.MovementGuide ||
+            _state == Experiment1StaircaseTrialState.HapticFocus ||
+            _state == Experiment1StaircaseTrialState.StimulusActive)
         {
             _latestStatus = "Stop or finish the active trial before undo";
             RefreshUi();
@@ -1185,7 +2245,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         _trialStartTime = string.Empty;
         _latestStatus = $"Undo completed. Redo trial {undoTargetGlobalTrialIndex}.";
 
-        ApplyActiveTrackPresentation(true);
+        ApplyActiveTrackPresentation(!enablePositionGuideFlow);
         SetState(Experiment1StaircaseTrialState.TrialReady);
         WriteResumeSnapshot("Undo", Experiment1StaircaseTrialState.TrialReady);
     }
@@ -1206,17 +2266,24 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
 
         var viewMode = uiController.ViewMode;
         var registrationActive = _state == Experiment1StaircaseTrialState.ParticipantRegistration;
-        var practiceActive = IsPracticeState(_state);
+        var practicePreviewActive = ShouldShowPracticePreviewCamera();
 
-        referenceCurve?.SetPracticeParticipantLayoutActive(practiceActive);
+        referenceCurve?.SetPracticeParticipantLayoutActive(false);
         referenceCurve?.SetViewMode(viewMode);
 
         if (sceneLayout != null)
         {
             sceneLayout.SetRegistrationLayoutActive(registrationActive);
-            sceneLayout.SetPracticeParticipantLayoutActive(practiceActive);
+            sceneLayout.SetPracticeParticipantLayoutActive(practicePreviewActive);
             sceneLayout.SetViewMode(viewMode);
         }
+    }
+
+    private bool ShouldShowPracticePreviewCamera()
+    {
+        return _state == Experiment1StaircaseTrialState.PracticeInstruction &&
+               _activePractice != null &&
+               _activePractice.VisualHapticCheck;
     }
 
     private void RefreshUi()
@@ -1226,6 +2293,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             return;
         }
 
+        EnsureReferenceCurveMatchesActiveTrack();
         CalculateProgress(out var completedProgressUnits, out var totalProgressUnits, out var progressPercent);
         uiController.SetDebugOverlayVisible(showDebugOverlay && uiController.ViewMode == Experiment1ViewMode.Experimenter);
         uiController.SetTrialPresentation(
@@ -1263,6 +2331,22 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         builder.AppendLine($"currentStage: {_currentStage}");
         builder.AppendLine($"stageOrderIndex: {_activeStageOrderIndex}");
         builder.AppendLine($"trackOrderId: {(_activeTrack != null ? _activeTrack.TrackOrderId : 0)}");
+        builder.AppendLine(_activeTrack != null
+            ? $"visualReferenceWidthMm: {_activeTrack.VisualReferenceWidthMm:F3}"
+            : _activePractice != null
+                ? $"visualReferenceWidthMm: {_activePractice.VisualReferenceWidthMm:F3}"
+            : "visualReferenceWidthMm: -");
+        builder.AppendLine(_activeTrack != null
+            ? $"activeRDisplaySemicircleMm: {_activeTrack.RDisplaySemicircleMm:F3}"
+            : _activePractice != null
+                ? $"activeRDisplaySemicircleMm: {_activePractice.RDisplaySemicircleMm:F3}"
+            : "activeRDisplaySemicircleMm: -");
+        builder.AppendLine(referenceCurve != null
+            ? $"referenceRDisplaySemicircleMm: {referenceCurve.RDisplaySemicircleMm:F3}"
+            : "referenceRDisplaySemicircleMm: -");
+        builder.AppendLine(referenceCurve != null
+            ? $"referenceCurrentDisplayWidthMm: {referenceCurve.CurrentReferenceDisplayWidthMm:F3}"
+            : "referenceCurrentDisplayWidthMm: -");
         builder.AppendLine($"trackCount: {_tracks.Count}");
         builder.AppendLine($"finishedTracks: {CountFinishedTracks()}");
         builder.AppendLine($"approxProgressPercent: {progressPercent * 100.0f:F1}");
@@ -1291,9 +2375,26 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             builder.AppendLine($"W: {_activeTrack.StimulusWidthMm:F1} mm");
             builder.AppendLine($"thetaMaxDeg: {_activeTrack.ThetaMaxDeg:F1}");
             builder.AppendLine($"startType: {_activeTrack.StartType}");
+            builder.AppendLine($"visualReferenceWidthMm: {_activeTrack.VisualReferenceWidthMm:F3}");
+            builder.AppendLine($"activeRDisplayMinMm: {_activeTrack.RDisplayMinMm:F3}");
+            builder.AppendLine($"activeRDisplaySemicircleMm: {_activeTrack.RDisplaySemicircleMm:F3}");
+            builder.AppendLine($"activeRDisplayMaxMm: {_activeTrack.RDisplayMaxMm:F3}");
+            builder.AppendLine($"highStartRDisplayMm: {_activeTrack.HighStartRDisplayMm:F3}");
+            builder.AppendLine($"lowStartRDisplayMm: {_activeTrack.LowStartRDisplayMm:F3}");
             builder.AppendLine($"currentX: {_activeTrack.CurrentX:F6}");
             builder.AppendLine($"R_display_mm: {_activeTrack.RDisplayMm:F6}");
             builder.AppendLine($"matchedVisualCurvature: {_activeTrack.MatchedVisualCurvature:F9}");
+            builder.AppendLine($"stepInitial: {_activeTrack.StepInitial:F6}");
+            builder.AppendLine($"stepAfterFirstReversal: {_activeTrack.StepAfterFirstReversal:F6}");
+            builder.AppendLine($"stepAfterSecondReversal: {_activeTrack.StepAfterSecondReversal:F6}");
+            builder.AppendLine($"guideRangeMm: {_activeTrack.GuideRangeMm:F3}");
+            builder.AppendLine($"guideHalfRangeMm: {_activeTrack.GuideHalfRangeMm:F3}");
+            builder.AppendLine($"guideSpeedMmPerSec: {_activeTrack.GuideSpeedMmPerSec:F3}");
+            builder.AppendLine($"guideRoundTrips: {_activeTrack.GuideRoundTrips:F3}");
+            builder.AppendLine($"movementGuideDurationSec: {ResolveActiveMovementGuideDurationSec():F3}");
+            builder.AppendLine($"hapticFocusSec: {_activeTrack.HapticFocusSec:F3}");
+            builder.AppendLine($"hapticFocusProfile: {ExpectedHapticFocusProfile()}");
+            builder.AppendLine($"endpointPauseSec: {_activeTrack.EndpointPauseSec:F3}");
             builder.AppendLine($"previousDirection: {_activeTrack.PreviousDirection}");
             builder.AppendLine($"currentDirection: {_activeTrack.PreviousDirection}");
             builder.AppendLine($"recommendedKey: {RecommendedKeyText(_activeTrack)}");
@@ -1319,14 +2420,26 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             builder.AppendLine($"trackPSECensorDirection: {EmptyAsDash(_activeTrack.TrackPSECensorDirection)}");
         }
 
+        if (referenceCurve != null)
+        {
+            builder.AppendLine();
+            builder.AppendLine("Reference curve");
+            builder.AppendLine($"referenceTargetDisplayWidthMm: {referenceCurve.TargetDisplayWidthMm:F3}");
+            builder.AppendLine($"referenceRDisplayMinMm: {referenceCurve.RDisplayMinExtendedMm:F3}");
+            builder.AppendLine($"referenceRDisplaySemicircleMm: {referenceCurve.RDisplaySemicircleMm:F3}");
+            builder.AppendLine($"referenceRDisplayMaxMm: {referenceCurve.RDisplayMaxMm:F3}");
+            builder.AppendLine($"referenceCurrentRadiusDisplayMm: {referenceCurve.CurrentReferenceRadiusDisplayMm:F3}");
+            builder.AppendLine($"referenceCurrentDisplayWidthMm: {referenceCurve.CurrentReferenceDisplayWidthMm:F3}");
+        }
+
         builder.AppendLine();
         builder.AppendLine("Controls");
         builder.AppendLine("Registration: Space = confirm participant number");
         builder.AppendLine("Practice/instruction/trial ready: Keypad0 = continue/start (participant label [S])");
         builder.AppendLine("Resume confirmation / break: Space = resume");
         builder.AppendLine($"legacy S start key enabled: {allowLegacySStartKeyForDebug}");
-        builder.AppendLine("Keypad7 / C = C, visual more curved than tactile, IncreaseX");
-        builder.AppendLine("Keypad4 / F = F, visual flatter than tactile, DecreaseX");
+        builder.AppendLine("Keypad7 / C = C, felt more curved than screen, DecreaseX");
+        builder.AppendLine("Keypad4 / F = F, felt flatter than screen, IncreaseX");
         builder.AppendLine("Enter = confirm selected response");
         builder.AppendLine("Backspace / U = undo last confirmed response");
         builder.AppendLine("Esc = abort and stop stimulus");
@@ -1608,13 +2721,39 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         CalculateProgress(out var completedProgressUnits, out var totalProgressUnits, out var progressPercent);
         var snapshot = new Experiment1StaircaseResumeSnapshot
         {
-            SchemaVersion = 2,
-            StaircaseProfileVersion = Experiment1StaircaseDefaults.StaircaseProfileVersion,
-            VisualRangeProfile = Experiment1StaircaseDefaults.VisualRangeProfile,
-            RDisplayMinMm = Experiment1StaircaseDefaults.DisplayRadiusMinMm,
-            RDisplayMaxMm = Experiment1StaircaseDefaults.DisplayRadiusMaxMm,
-            LowStartRDisplayMm = Experiment1StaircaseDefaults.LowStartRDisplayMm,
+            SchemaVersion = ExpectedResumeSchemaVersion(),
+            StaircaseProfileVersion = ExpectedStaircaseProfileVersion(),
+            VisualRangeProfile = ExpectedVisualRangeProfile(),
+            MethodProfile = ExpectedMethodProfile(),
+            TrackCount = Experiment1StaircaseDefaults.TrackCount,
+            StepSchedule = ExpectedStepScheduleProfile(),
+            VisualReferenceWidthMode = ExpectedVisualReferenceWidthMode(),
+            RRangeMode = ExpectedRRangeMode(),
+            RMinRule = ExpectedRMinRule(),
+            RSemicircleRule = ExpectedRSemicircleRule(),
+            RMaxByW = ExpectedRMaxByW(),
+            LowStartRule = ExpectedLowStartRule(),
+            GuideRangeMode = ExpectedGuideRangeMode(),
+            GuideRangeByW = ExpectedGuideRangeByW(),
+            GuideHalfRangeByW = ExpectedGuideHalfRangeByW(),
+            HapticFocusProfile = ExpectedHapticFocusProfile(),
+            HapticFocusSecByW = ExpectedHapticFocusSecByW(),
+            RDisplayMinMm = ResolveSnapshotReferenceRMinMm(),
+            RDisplaySemicircleMm = ResolveSnapshotReferenceRSemicircleMm(),
+            RDisplayMaxMm = ResolveSnapshotReferenceRMaxMm(),
+            HighStartRDisplayMm = ResolveSnapshotReferenceHighStartMm(),
+            LowStartRDisplayMm = ResolveSnapshotReferenceLowStartMm(),
             EndpointCensorFinishThreshold = Experiment1StaircaseDefaults.EndpointCensorFinishThreshold,
+            GuideRangeMm = ResolveSnapshotGuideRangeMm(),
+            GuideHalfRangeMm = ResolveSnapshotGuideHalfRangeMm(),
+            GuideSpeedMmPerSec = ResolveSnapshotGuideSpeedMmPerSec(),
+            GuideCycles = Mathf.Max(1, Mathf.CeilToInt(ResolveSnapshotGuideRoundTrips())),
+            GuideRoundTrips = ResolveSnapshotGuideRoundTrips(),
+            HapticFocusSec = ResolveSnapshotHapticFocusSec(),
+            EndpointPauseSec = ResolveSnapshotEndpointPauseSec(),
+            FingerRadiusMm = ResolveFingerRadiusMm(),
+            GapM = ResolveGapM(),
+            PlaneYz = ResolvePlaneYzText(),
             ParticipantId = participantId,
             SessionId = sessionId,
             RandomSeed = randomSeed,
@@ -1693,7 +2832,7 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
 
     private Experiment1StaircaseCsvRow CreateCommonRow(string rowType, Experiment1StaircaseTrack track)
     {
-        return new Experiment1StaircaseCsvRow
+        return ApplyProfileColumns(new Experiment1StaircaseCsvRow
         {
             RowType = rowType,
             ParticipantId = participantId,
@@ -1748,7 +2887,63 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
             EffectiveLmFrequencyHz = autdController != null ? autdController.EffectiveLmFrequencyHz : 0.0f,
             QueuedFocusSends = autdController != null ? autdController.QueuedFocusSends : 0,
             FaultedFocusSends = autdController != null ? autdController.FaultedFocusSends : 0,
-        };
+        }, track, track != null ? track.RDisplayMm : Experiment1StaircaseDefaults.HighStartRDisplayMm);
+    }
+
+    private Experiment1StaircaseCsvRow ApplyProfileColumns(
+        Experiment1StaircaseCsvRow row,
+        Experiment1StaircaseTrack track,
+        float rDisplayMm)
+    {
+        var rMinMm = track != null ? track.RDisplayMinMm : Experiment1StaircaseDefaults.DisplayRadiusMinMm;
+        var rSemicircleMm = track != null ? track.RDisplaySemicircleMm : Experiment1StaircaseDefaults.DisplayRadiusSemicircleMm;
+        var rMaxMm = track != null ? track.RDisplayMaxMm : Experiment1StaircaseDefaults.DisplayRadiusMaxMm;
+        var safeRDisplayMm = Mathf.Clamp(
+            rDisplayMm,
+            rMinMm,
+            rMaxMm);
+        row.ReferenceDisplayMode = track != null
+            ? track.ReferenceDisplayModeForRadius(safeRDisplayMm)
+            : Experiment1StaircaseDefaults.ReferenceDisplayMode(safeRDisplayMm);
+        row.ReferenceDisplayWidthMm = track != null
+            ? track.ReferenceDisplayWidthMmForRadius(safeRDisplayMm)
+            : Experiment1StaircaseDefaults.ReferenceDisplayWidthMm(safeRDisplayMm);
+        row.VisualReferenceWidthMm = track != null ? track.VisualReferenceWidthMm : Experiment1StaircaseDefaults.VisualReferenceWidthMm;
+        var guideRangeMmValue = track != null ? track.GuideRangeMm : ResolveActiveGuideRangeMm();
+        var guideHalfRangeMmValue = track != null ? track.GuideHalfRangeMm : ResolveActiveGuideHalfRangeMm();
+        var guideSpeedMmPerSecValue = track != null ? track.GuideSpeedMmPerSec : ResolveActiveGuideSpeedMmPerSec();
+        var guideRoundTripsValue = track != null ? track.GuideRoundTrips : ResolveActiveGuideRoundTrips();
+        var hapticFocusSecValue = track != null ? track.HapticFocusSec : ResolveActiveHapticFocusSec();
+        var endpointPauseSecValue = track != null ? track.EndpointPauseSec : ResolveActiveEndpointPauseSec();
+        row.GuideRangeMm = guideRangeMmValue;
+        row.GuideHalfRangeMm = guideHalfRangeMmValue;
+        row.GuideSpeedMmPerSec = guideSpeedMmPerSecValue;
+        row.GuideCycles = Mathf.Max(1, Mathf.CeilToInt(Mathf.Max(0.5f, guideRoundTripsValue)));
+        row.GuideRoundTrips = Mathf.Max(0.5f, guideRoundTripsValue);
+        row.GuideRoundTripsThisTrial = row.GuideRoundTrips;
+        row.MovementGuideDurationSec = MovementGuideDurationSecForProfile(
+            guideHalfRangeMmValue,
+            guideSpeedMmPerSecValue,
+            guideRoundTripsValue,
+            endpointPauseSecValue);
+        row.HapticFocusSec = hapticFocusSecValue;
+        row.HapticFocusSecThisTrial = hapticFocusSecValue;
+        row.HapticFocusProfile = UsesWidthDependentVisualRangeProfile()
+            ? "ByW_3_4p5_6"
+            : ExpectedHapticFocusProfile();
+        row.EndpointPauseSec = endpointPauseSecValue;
+        row.StepInitial = track != null ? track.StepInitial : Experiment1StaircaseDefaults.StepInitialX;
+        row.StepAfterFirstReversal = track != null ? track.StepAfterFirstReversal : Experiment1StaircaseDefaults.StepAfterFirstReversalX;
+        row.StepAfterSecondReversal = track != null ? track.StepAfterSecondReversal : Experiment1StaircaseDefaults.StepAfterSecondReversalX;
+        row.RDisplayMinMm = rMinMm;
+        row.RDisplayMinExtendedMm = rMinMm;
+        row.RDisplaySemicircleMm = rSemicircleMm;
+        row.RDisplayMaxMm = rMaxMm;
+        row.RDisplayLowStartMm = track != null ? track.LowStartRDisplayMm : Experiment1StaircaseDefaults.LowStartRDisplayMm;
+        row.FingerRadiusMm = ResolveFingerRadiusMm();
+        row.GapM = ResolveGapM();
+        row.PlaneYz = ResolvePlaneYzText();
+        return row;
     }
 
     private static string RecommendedKeyText(Experiment1StaircaseTrack track)
@@ -1760,20 +2955,20 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
 
         if (track.CurrentX <= 0.0001f)
         {
-            return "x = 0 -> recommended inward key: C / Keypad7";
+            return "x = 0 -> recommended inward key: F / Keypad4";
         }
 
         if (track.CurrentX >= 0.9999f)
         {
-            return "x = 1 -> recommended inward key: F / Keypad4";
+            return "x = 1 -> recommended inward key: C / Keypad7";
         }
 
         switch (track.PreviousDirection)
         {
             case Experiment1StaircaseDirection.IncreaseX:
-                return "Previous IncreaseX -> press F / Keypad4";
+                return "Previous IncreaseX -> press C / Keypad7";
             case Experiment1StaircaseDirection.DecreaseX:
-                return "Previous DecreaseX -> press C / Keypad7";
+                return "Previous DecreaseX -> press F / Keypad4";
             case Experiment1StaircaseDirection.None:
             default:
                 return "Previous None -> no opposite yet";
@@ -1789,20 +2984,20 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
 
         if (track.CurrentX <= 0.0001f)
         {
-            return "Endpoint note: x = 0, inward key is C / Keypad7";
+            return "Endpoint note: x = 0, inward key is F / Keypad4";
         }
 
         if (track.CurrentX >= 0.9999f)
         {
-            return "Endpoint note: x = 1, inward key is F / Keypad4";
+            return "Endpoint note: x = 1, inward key is C / Keypad7";
         }
 
         switch (track.PreviousDirection)
         {
             case Experiment1StaircaseDirection.IncreaseX:
-                return "Previous direction was IncreaseX, so the opposite key is F / Keypad4";
+                return "Previous direction was IncreaseX, so the opposite key is C / Keypad7";
             case Experiment1StaircaseDirection.DecreaseX:
-                return "Previous direction was DecreaseX, so the opposite key is C / Keypad7";
+                return "Previous direction was DecreaseX, so the opposite key is F / Keypad4";
             case Experiment1StaircaseDirection.None:
             default:
                 return "No previous direction yet";
@@ -1873,6 +3068,11 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
     private static bool Approximately(float a, float b)
     {
         return Mathf.Abs(a - b) <= 0.0001f;
+    }
+
+    private static bool ApproximatelyDisplayMm(float a, float b)
+    {
+        return Mathf.Abs(a - b) <= 0.01f;
     }
 
     private static bool TryResolveProjectRelativePath(string pathValue, out string resolvedPath, out string error)
@@ -2036,6 +3236,29 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         return string.IsNullOrEmpty(value) ? "-" : value;
     }
 
+    private float ResolveFingerRadiusMm()
+    {
+        return (manager != null ? manager.FingerRadius : guideFingerRadiusM) * 1000.0f;
+    }
+
+    private float ResolveGapM()
+    {
+        return manager != null ? manager.Gap : guideGapM;
+    }
+
+    private string ResolvePlaneYzText()
+    {
+        var plane = manager != null
+            ? manager.PlaneYZ
+            : new Vector3(0.0f, 0.21115f, 0.0f);
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            "{0:G9}|{1:G9}|{2:G9}",
+            plane.x,
+            plane.y,
+            plane.z);
+    }
+
     private static bool IsPracticeState(Experiment1StaircaseTrialState state)
     {
         return state == Experiment1StaircaseTrialState.PracticeInstruction ||
@@ -2051,5 +3274,25 @@ public sealed class Experiment1StaircaseTrialManager : MonoBehaviour
         if (uiController == null) uiController = GetComponent<Experiment1StaircaseUIController>() ?? gameObject.AddComponent<Experiment1StaircaseUIController>();
         if (logger == null) logger = GetComponent<Experiment1StaircaseLogger>() ?? gameObject.AddComponent<Experiment1StaircaseLogger>();
         if (sceneLayout == null) sceneLayout = GetComponent<Experiment1SceneLayoutController>() ?? FindObjectOfType<Experiment1SceneLayoutController>();
+        ConfigureReferenceCurveProfile(null);
+    }
+
+    private void ConfigureReferenceCurveProfile(Experiment1StaircaseTrack track)
+    {
+        if (referenceCurve == null)
+        {
+            return;
+        }
+
+        var minMm = track != null ? track.RDisplayMinMm : Experiment1StaircaseDefaults.DisplayRadiusMinMm;
+        var semicircleMm = track != null ? track.RDisplaySemicircleMm : Experiment1StaircaseDefaults.DisplayRadiusSemicircleMm;
+        var maxMm = track != null ? track.RDisplayMaxMm : Experiment1StaircaseDefaults.DisplayRadiusMaxMm;
+        var targetWidthMm = track != null ? track.VisualReferenceWidthMm : Experiment1StaircaseDefaults.VisualReferenceWidthMm;
+        referenceCurve.ConfigureNormalizedLogDisplayMapping(
+            minMm,
+            semicircleMm,
+            maxMm,
+            true,
+            targetWidthMm);
     }
 }
